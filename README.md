@@ -42,10 +42,20 @@ Self-hosted, Dockerized WhatsApp bot with an integrated **Admin Control Panel** 
 
 ## Local Development
 
+Running the dockerized app via Docker Compose and the `justfile` is the preferred local workflow:
+
 ```bash
 cp .env.example .env
 # Set DASHBOARD_PASSWORD, DASHBOARD_SECURE_COOKIE=false, and OPENROUTER_API_KEY
 
+just app-start   # Build and start the container in the background
+just app-stop    # Stop and remove the container
+just app-clean   # Stop and wipe volumes (resets SQLite DB and WhatsApp session)
+```
+
+If you prefer running Node/Vite directly without Docker:
+
+```bash
 npm install
 npm --prefix web install
 
@@ -73,43 +83,51 @@ Web search is **enabled by default** as a model-controlled tool (the bot only se
 Default prefix is `!` (configurable in **Settings**). Send `!help` in any enabled chat to view this list in WhatsApp.
 
 ### General
-| Command | Description |
-| --- | --- |
-| `!ping` | Health check (`pong`) |
-| `!id` | Show chat JID, type, respond mode, moderation mode, and your JID |
-| `!help` | Show available commands |
 
-### Moderation *(Global admins, per-group admins, or trusted WA group admins)*
-| Command | Description |
-| --- | --- |
-| `!delete` *(alias: `!del`)* | Reply to a message to delete it for everyone |
-| `!mod list` | List moderation rules applying to this chat |
+| Command | Description                                                      |
+| ------- | ---------------------------------------------------------------- |
+| `!ping` | Health check (`pong`)                                            |
+| `!id`   | Show chat JID, type, respond mode, moderation mode, and your JID |
+| `!help` | Show available commands                                          |
+
+### Moderation _(Global admins, per-group admins, or trusted WA group admins)_
+
+| Command                                                                                | Description                                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `!delete` _(alias: `!del`)_                                                            | Reply to a message to delete it for everyone            |
+| `!mod list`                                                                            | List moderation rules applying to this chat             |
 | `!mod add <substring> [--mode silent\|notify\|confirm\|log] [--warn "msg"] [--global]` | Add a blocklist rule (`--global` requires global admin) |
-| `!mod remove <id>` *(aliases: `rm`, `del`)* | Remove a moderation rule |
+| `!mod remove <id>` _(aliases: `rm`, `del`)_                                            | Remove a moderation rule                                |
 
 ### Memories
-| Command | Description |
-| --- | --- |
-| `!mem list` *(alias: `!memory`)* | List memories visible in this chat |
-| `!mem search <query>` | Search saved memories (FTS5) |
-| `!mem add <text>` | Save a chat-scoped memory *(global / per-group admins)* |
-| `!mem del <id>` *(aliases: `delete`, `rm`)* | Delete a memory *(global / per-group admins)* |
+
+| Command                                     | Description                                             |
+| ------------------------------------------- | ------------------------------------------------------- |
+| `!mem list` _(alias: `!memory`)_            | List memories visible in this chat                      |
+| `!mem search <query>`                       | Search saved memories (FTS5)                            |
+| `!mem add <text>`                           | Save a chat-scoped memory _(global / per-group admins)_ |
+| `!mem del <id>` _(aliases: `delete`, `rm`)_ | Delete a memory _(global / per-group admins)_           |
 
 ### Reminders
-| Command | Description |
-| --- | --- |
-| `!remind list` *(alias: `!reminders`)* | List pending reminders for this chat |
-| `!remind cancel <id>` *(alias: `del`)* | Cancel a pending reminder *(global / per-group admins)* |
+
+| Command                                | Description                                             |
+| -------------------------------------- | ------------------------------------------------------- |
+| `!remind list` _(alias: `!reminders`)_ | List pending reminders for this chat                    |
+| `!remind cancel <id>` _(alias: `del`)_ | Cancel a pending reminder _(global / per-group admins)_ |
 
 ### Natural Language (LLM & Vision)
+
 When a chat's respond mode allows it (`mention_only` or `always`), mention or reply to the bot (or use the `!` prefix with any natural phrase) to:
+
 - Answer questions and analyze attached or quoted images
-- Save, search, or delete memories (e.g. *"remember that Uncle Tom's birthday is Dec 12"*)
-- Schedule reminders (e.g. *"remind me on Dec 12th at 9am about Uncle Tom's birthday"*)
+- Save, search, or delete memories (e.g. _"remember that Uncle Tom's birthday is Dec 12"_)
+- Schedule reminders (e.g. _"remind me on Dec 12th at 9am about Uncle Tom's birthday"_)
 - Manage moderation rules (same permission checks apply)
 
 ### Moderation Confirmation Replies (`confirm` mode)
+
 When the bot quotes a flagged message and tags an admin, reply to that prompt with:
+
 - **Delete:** `yes`, `y`, `si`, `sí`, `yep`, `ok`, `delete`, `borrar`, `eliminar`, `confirm`, `confirmar`, `dale`
 - **Keep:** `no`, `n`, `nope`, `keep`, `cancel`, `cancelar`, `mantener`, `dejar`
 
