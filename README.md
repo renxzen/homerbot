@@ -2,6 +2,8 @@
 
 Self-hosted, Dockerized WhatsApp bot with an integrated **Admin Control Panel** designed for **Dokploy** deployment on a single container and single port (`3000`).
 
+<img width="1918" height="1078" alt="image" src="https://github.com/user-attachments/assets/625a2985-62b4-4b01-8d7e-4fcba5f803b4" />
+
 ## Features
 
 - **WhatsApp Multi-Device (`@whiskeysockets/baileys`):** QR code and 8-digit pairing code setup directly from the Dashboard (and container logs), resilient reconnect backoff, LID/PN JID normalization, and message caching.
