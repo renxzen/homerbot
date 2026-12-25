@@ -218,6 +218,18 @@ export class MemoryStore {
     return row.count;
   }
 
+  listScopes(): Array<{ scope: string; count: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT scope, COUNT(*) AS count
+         FROM memories
+         GROUP BY scope
+         ORDER BY CASE WHEN scope = 'global' THEN 0 ELSE 1 END, count DESC, scope ASC`,
+      )
+      .all() as Array<{ scope: string; count: number }>;
+    return rows.map((r) => ({ scope: r.scope, count: Number(r.count) }));
+  }
+
   runInTransaction<T>(fn: () => T): T {
     return this.db.transaction(fn)();
   }

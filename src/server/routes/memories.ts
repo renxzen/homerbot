@@ -39,6 +39,10 @@ export function createMemoryRoutes(memories: MemoryStore, deps: MemoryRouteDeps 
     return c.json({ memories: items });
   });
 
+  app.get('/scopes', (c) => {
+    return c.json({ scopes: memories.listScopes() });
+  });
+
   app.post('/', async (c) => {
     const parsed = await parseJsonBody(c, memoryCreateSchema, 'Invalid memory payload', {
       merge: (raw) => ({ ...raw, createdBy: c.get('session').username }),

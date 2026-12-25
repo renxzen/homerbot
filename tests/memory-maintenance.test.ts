@@ -321,5 +321,128 @@ describe('Memory optimization (preview & apply)', () => {
     const applied = await applyRes.json();
     expect(applied.updated).toBe(1);
     expect(memories.get(m1.id)?.tags).toBe('birthday, tom, family');
+
+    // GET /api/memories/scopes returns per-scope counts
+    memories.create({ scope: '120363000000000001@g.us', content: 'Group note 1', tags: '' });
+    const scopesRes = await app.request('/api/memories/scopes', {
+      headers: { Cookie: cookie },
+    });
+    expect(scopesRes.status).toBe(200);
+    const scopesJson = (await scopesRes.json()) as {
+      scopes: Array<{ scope: string; count: number }>;
+    };
+    expect(scopesJson.scopes).toEqual([
+      { scope: 'global', count: 1 },
+      { scope: '120363000000000001@g.us', count: 1 },
+    ]);
+  });
+
+  it('supports scope="all" by optimizing each scope independently and blocking cross-scope applies', async () => {
+    const db = openDatabase(':memory:');
+    const config = loadConfig({ OPENROUTER_API_KEY: 'sk-test' });
+    const settings = new SettingsStore(db, config);
+    const modelProfiles = new ModelProfilesStore(db);
+    const memories = new MemoryStore(db);
+    const activity = new ActivityStore(db);
+
+    const g1 = memories.create({ scope: 'global', content: 'Alice birthday is May 4', tags: '' });
+    const g2 = memories.create({ scope: 'global', content: 'Alice likes black coffee', tags: '' });
+    const c1 = memories.create({
+      scope: '120363000000000001@g.us',
+      content: 'Group wifi pass is 1234',
+      tags: '',
+    });
+
+    const chatCompletion = vi.fn(async ({ messages }: { messages: Array<{ content: string }> }) => {
+      const userPrompt = messages[1]!.content;
+      if (userPrompt.includes('Scope: global')) {
+        return {
+          model: 'mock-model',
+          content: JSON.stringify({
+            summary: 'Merged Alice facts.',
+            actions: [
+              {
+                type: 'merge',
+                targetIds: [g1.id, g2.id],
+                content: 'Alice: birthday is May 4; likes black coffee.',
+                tags: 'alice, birthday, coffee',
+                reason: 'Same person',
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        model: 'mock-model',
+        content: JSON.stringify({
+          summary: 'Tagged wifi note.',
+          actions: [
+            {
+              type: 'update',
+              targetIds: [c1.id],
+              content: 'Group Wi-Fi password is 1234.',
+              tags: 'wifi, password',
+              reason: 'Add tags',
+            },
+          ],
+        }),
+      };
+    });
+
+    const openrouter = {
+      isConfigured: () => true,
+      chatCompletion,
+    } as unknown as OpenRouterClient;
+
+    const preview = await previewMemoryOptimization({
+      scope: 'all',
+      memories,
+      openrouter,
+      settings: settings.get(),
+      modelProfiles,
+    });
+
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
+    expect(preview.scope).toBe('all');
+    expect(preview.memoryCount).toBe(3);
+    expect(preview.actions).toHaveLength(2);
+    expect(preview.actions.map((a) => a.scope).sort()).toEqual([
+      '120363000000000001@g.us',
+      'global',
+    ]);
+
+    // Apply both valid actions plus an invalid cross-scope merge attempt (must be skipped)
+    const applied = applyMemoryOptimization({
+      memories,
+      activity,
+      scope: 'all',
+      actor: 'admin',
+      actions: [
+        ...preview.actions.map((a) => ({
+          id: a.id,
+          type: a.type,
+          scope: a.scope,
+          targetIds: a.targetIds,
+          proposedContent: a.proposedContent,
+          proposedTags: a.proposedTags,
+          reason: a.reason,
+        })),
+        {
+          type: 'merge',
+          scope: 'global',
+          targetIds: [g1.id, c1.id],
+          proposedContent: 'Cross-scope leak',
+          proposedTags: 'bad',
+          reason: 'Should be rejected',
+        },
+      ],
+    });
+
+    expect(applied.merged).toBe(1);
+    expect(applied.updated).toBe(1);
+    expect(applied.skipped).toBe(1);
+    expect(memories.get(g2.id)).toBeNull();
+    expect(memories.get(g1.id)?.content).toContain('May 4');
+    expect(memories.get(c1.id)?.tags).toBe('wifi, password');
   });
 });

@@ -346,7 +346,7 @@ export function MemoriesPage({ defaultTimezone }: MemoriesPageProps) {
 
       <OptimizeMemoriesModal
         open={optimizeOpen}
-        initialScope={scopeFilter || 'global'}
+        initialScope={scopeFilter || 'all'}
         chats={chats}
         scopeLabel={scopeLabel}
         onClose={() => setOptimizeOpen(false)}

@@ -16,6 +16,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_MEMORIES_PER_RUN = 150;
 const MAX_OUTPUT_TOKENS = 4096;
+const ALL_SCOPES_BATCH_SIZE = 4;
 
 export const memoryOptimizePreviewSchema = z
   .object({
@@ -234,6 +235,72 @@ export async function previewMemoryOptimization(params: {
   const model =
     params.settings.memory_optimize_model?.trim() || params.settings.openrouter_model;
   const effort = (params.settings.memory_optimize_effort ?? null) as ReasoningEffort | null;
+
+  if (params.scope === 'all') {
+    const scopes = params.memories.listScopes();
+    if (scopes.length === 0) {
+      return {
+        scope: 'all',
+        model,
+        effort,
+        latencyMs: Date.now() - start,
+        memoryCount: 0,
+        summary: 'No memories found in any scope.',
+        actions: [],
+      };
+    }
+
+    if (!params.openrouter.isConfigured()) {
+      throw new Error('OpenRouter API key is not configured on the server (.env: OPENROUTER_API_KEY).');
+    }
+
+    const perScopeResults: MemoryMaintenancePreviewResponse[] = [];
+    for (let i = 0; i < scopes.length; i += ALL_SCOPES_BATCH_SIZE) {
+      const batch = scopes.slice(i, i + ALL_SCOPES_BATCH_SIZE);
+      const batchRes = await Promise.all(
+        batch.map((entry) =>
+          previewMemoryOptimization({
+            ...params,
+            scope: entry.scope,
+          }),
+        ),
+      );
+      perScopeResults.push(...batchRes);
+    }
+
+    const actions: MemoryMaintenanceAction[] = [];
+    let totalMemories = 0;
+    let resolvedModel = model;
+    const scopesWithChanges = new Set<string>();
+
+    for (const res of perScopeResults) {
+      totalMemories += res.memoryCount;
+      if (res.model) resolvedModel = res.model;
+      for (const act of res.actions) {
+        scopesWithChanges.add(act.scope);
+        actions.push({
+          ...act,
+          id: `act-${actions.length + 1}`,
+        });
+      }
+    }
+
+    const summary =
+      actions.length === 0
+        ? `Scanned ${totalMemories} memories across ${scopes.length} scope${scopes.length === 1 ? '' : 's'}. Everything looks clean.`
+        : `Scanned ${totalMemories} memories across ${scopes.length} scope${scopes.length === 1 ? '' : 's'}: proposed ${actions.length} change${actions.length === 1 ? '' : 's'} in ${scopesWithChanges.size} scope${scopesWithChanges.size === 1 ? '' : 's'} (each scope kept strictly isolated).`;
+
+    return {
+      scope: 'all',
+      model: resolvedModel,
+      effort,
+      latencyMs: Date.now() - start,
+      memoryCount: totalMemories,
+      summary,
+      actions,
+    };
+  }
+
   const scopeMemories = params.memories.list({
     scope: params.scope,
     includeGlobal: false,
@@ -337,8 +404,17 @@ export function applyMemoryOptimization(params: {
         continue;
       }
 
+      const targetScope = params.scope === 'all' ? action.scope?.trim() : params.scope;
+      if (!targetScope || targetScope === 'all') {
+        result.skipped += 1;
+        result.skippedReasons.push(
+          `Action on [${uniqueIds.join(', ')}] is missing a concrete target scope.`,
+        );
+        continue;
+      }
+
       const existingRows = uniqueIds.map((id) => params.memories.get(id));
-      const invalid = existingRows.findIndex((m) => !m || m.scope !== params.scope);
+      const invalid = existingRows.findIndex((m) => !m || m.scope !== targetScope);
       if (invalid !== -1) {
         result.skipped += 1;
         result.skippedReasons.push(
@@ -401,7 +477,7 @@ export function applyMemoryOptimization(params: {
     params.activity.log({
       level: 'info',
       category: 'memory',
-      chatJid: params.scope === 'global' ? null : params.scope,
+      chatJid: params.scope === 'global' || params.scope === 'all' ? null : params.scope,
       summary: `Optimized memories (${params.scope}): ${result.updated} updated, ${result.merged} merged, ${result.deleted} deleted`,
       details: {
         actor: params.actor,

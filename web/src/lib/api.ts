@@ -218,6 +218,8 @@ export const api = {
   // Memories
   getMemories: (params: { scope?: string; q?: string; limit?: number } = {}) =>
     request<{ memories: MemoryRecord[] }>(withQuery('/api/memories', params)),
+  getMemoryScopes: () =>
+    request<{ scopes: Array<{ scope: string; count: number }> }>('/api/memories/scopes'),
   createMemory: (body: { scope: string; content: string; tags?: string }) =>
     post<{ memory: MemoryRecord }>('/api/memories', body),
   updateMemory: (id: number, body: Partial<{ scope: string; content: string; tags: string }>) =>
