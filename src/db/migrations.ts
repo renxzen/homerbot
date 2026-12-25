@@ -535,6 +535,16 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: 'reminder_list_id',
+    up(db) {
+      db.exec(`
+        ALTER TABLE reminders
+          ADD COLUMN list_id INTEGER REFERENCES lists(id) ON DELETE SET NULL;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Db): void {

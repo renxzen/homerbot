@@ -126,7 +126,7 @@ export class BotAgent {
 
     if (this.stores.lists) {
       systemSections.push(
-        'Lists: You can manage named checklists (to-do, to-buy, shopping, etc.) using the list tools (list_lists, get_list, create_list, add_list_items, toggle_list_item, remove_list_item, delete_list). Chat-scoped lists are shared with this chat; global lists are private to global admins.',
+        'Lists: You can manage named checklists (to-do, to-buy, shopping, etc.) using the list tools (list_lists, get_list, create_list, add_list_items, toggle_list_item, remove_list_item, delete_list). Chat-scoped lists are shared with this chat; global lists are private to global admins. When asked to set a reminder about a list (e.g., a shopping or to-do list), pass list_id or list_name to create_reminder so the live unchecked items are automatically attached when the reminder fires.',
       );
     }
 

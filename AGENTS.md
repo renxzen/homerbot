@@ -21,7 +21,7 @@ src/
 ├── types.ts                  # Shared backend domain types (mirror changes in web/src/types.ts)
 ├── db/
 │   ├── index.ts              # openDatabase() (WAL, foreign_keys, busy_timeout)
-│   └── migrations.ts         # Versioned idempotent SQLite migrations (currently v1–v15)
+│   └── migrations.ts         # Versioned idempotent SQLite migrations (currently v1–v16)
 ├── wa/
 │   ├── client.ts             # Baileys socket, QR/pairing, invite lookup/join, botSentIds, caches
 │   ├── parser.ts             # unwrapMessage, normalizeJidBase/Phone, mentions/quoted/image parsing
@@ -108,13 +108,13 @@ tests/                        # Vitest unit & Hono integration tests
      3. **WhatsApp Group Admin** (when `chat.trustWaGroupAdmins === true`): moderation (`!mod`, `!delete`, confirm approvals) in that group.
      4. **Regular Member**: read/chat according to `respondMode`; cannot mutate state even via prompt injection.
    - Memory & rule RBAC parity: `memory_writer_numbers` / `canWriteChatMemory` have been removed (rejected by `.strict()` schemas). Any interacting member allowed to talk to the bot can save **chat-scoped** memories (`save_memory` / `!mem add`), and `BotAgent` includes proactive memory-saving instructions in its system prompt. `list_memories` / `!mem list` are restricted to `canManageChatData || isGlobalAdmin`; `save_memory` with `scope: 'global'` and `delete_memory` stay restricted; `search_memories` / `!mem search` and `BotAgent` system-prompt injection (`retrieveRelevant`) gate `includeGlobal` on `isGlobalAdmin`. `previewMemoryOptimization` instructs merging multiple memories about the same person/entity. Both `src/llm/tools.ts` and `src/bot/commands.ts` share `checkDeleteMemoryPermission()` and `checkDeleteModerationRulePermission()`.
-   - Lists scope & RBAC model (v15): `lists` and `list_items` (cascade delete) support per-chat and `global` scopes with case-insensitive unique names per scope (`findByName` prefers chat scope over global). Regular members can create/view/add/toggle/remove items on chat lists only; `delete_list` / `!list del` requires `canManageChatData || isGlobalAdmin`; global lists require `isGlobalAdmin`.
+   - Lists scope & RBAC model (v15) + live list-linked reminders (v16): `lists` and `list_items` (cascade delete) support per-chat and `global` scopes with case-insensitive unique names per scope (`findByName` prefers chat scope over global). Regular members can create/view/add/toggle/remove items on chat lists only; `delete_list` / `!list del` requires `canManageChatData || isGlobalAdmin`; global lists require `isGlobalAdmin`. `list_lists` and `get_list` include timezone-formatted timestamps and `lastAddedItem` metadata. Reminders support an optional `list_id` (`ON DELETE SET NULL`) so `BotScheduler` appends the linked list's live unchecked items at delivery time.
 8. **Reasoning models & temperature.**
    - Never hardcode a `temperature` in `OpenRouterClient`. Pass `temperature: settings.openrouter_temperature` and omit the field from the request body when `null` or `undefined`.
    - Always resolve `{ reasoning, bodyOverrides }` through `ModelProfilesStore.resolveRequestOptions(model, effort)` so `off` respects `reasoningToggle`, unsupported efforts clamp safely, and unsafe keys are stripped by `sanitizeBodyOverrides()`.
    - When adding a model test or lightweight call, use enough `maxTokens` (≥ 128) so thinking tokens don't truncate the output.
 9. **Database migrations & read/write hygiene.**
-   - Never modify an already-applied migration (`v1`–`v15`). Append a new `{ version: N, name: '...', up(db) { ... } }` entry to `migrations` in `src/db/migrations.ts`. All migrations run transactionally on startup.
+   - Never modify an already-applied migration (`v1`–`v16`). Append a new `{ version: N, name: '...', up(db) { ... } }` entry to `migrations` in `src/db/migrations.ts`. All migrations run transactionally on startup.
    - Keep read paths write-free (e.g., `AuthService.validateSession()` only reads; `BotScheduler` handles hourly pruning of expired sessions, cached messages, and activity logs).
 10. **Web search pluggability.**
     - `resolveWebSearchBackend(settings, searxngConfigured)` switches cleanly between `'openrouter'` (server tool `{ type: 'openrouter:web_search', parameters }`) and `'searxng'` (client-side `WEB_SEARCH_TOOL` calling `SEARXNG_BASE_URL/search?format=json` with optional `SEARXNG_API_KEY` bearer token). Never leak `SEARXNG_API_KEY` in `SettingsResponse`.

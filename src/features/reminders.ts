@@ -12,6 +12,7 @@ interface ReminderRow {
   timezone: string;
   recurrence: Recurrence;
   check_context: number;
+  list_id: number | null;
   status: ReminderStatus;
   last_error: string | null;
   created_at_ms: number;
@@ -37,6 +38,7 @@ function mapRow(row: ReminderRow): ReminderRecord {
     timezone: row.timezone,
     recurrence: row.recurrence,
     checkContext: Boolean(row.check_context),
+    listId: row.list_id ?? null,
     status: row.status,
     lastError: row.last_error,
     createdAtMs: row.created_at_ms,
@@ -60,6 +62,7 @@ export const reminderCreateSchema = z
       .default('America/Lima'),
     recurrence: z.enum(['none', 'daily', 'weekly', 'monthly', 'yearly']).optional().default('none'),
     checkContext: z.boolean().optional().default(false),
+    listId: z.number().int().positive().nullable().optional().default(null),
   })
   .strict();
 
@@ -76,6 +79,7 @@ export const reminderUpdateSchema = z
       .optional(),
     recurrence: z.enum(['none', 'daily', 'weekly', 'monthly', 'yearly']).optional(),
     checkContext: z.boolean().optional(),
+    listId: z.number().int().positive().nullable().optional(),
     status: z.enum(['pending', 'sent', 'cancelled']).optional(),
     chatJid: z.string().trim().min(1).max(120).optional(),
   })
@@ -274,8 +278,8 @@ export class ReminderStore {
       .prepare(
         `INSERT INTO reminders (
           chat_jid, creator_jid, message, due_at_ms, timezone, recurrence,
-          check_context, status, last_error, created_at_ms, sent_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+          check_context, list_id, status, last_error, created_at_ms, sent_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
       )
       .run(
         parsed.chatJid,
@@ -285,6 +289,7 @@ export class ReminderStore {
         parsed.timezone,
         parsed.recurrence,
         parsed.checkContext ? 1 : 0,
+        parsed.listId ?? null,
         now,
       );
 
@@ -335,13 +340,14 @@ export class ReminderStore {
       timezone: validated.timezone ?? existing.timezone,
       recurrence: validated.recurrence ?? existing.recurrence,
       checkContext: validated.checkContext ?? existing.checkContext,
+      listId: validated.listId !== undefined ? validated.listId : existing.listId,
       status: validated.status ?? existing.status,
     };
 
     this.db
       .prepare(
         `UPDATE reminders
-         SET chat_jid = ?, message = ?, due_at_ms = ?, timezone = ?, recurrence = ?, check_context = ?, status = ?
+         SET chat_jid = ?, message = ?, due_at_ms = ?, timezone = ?, recurrence = ?, check_context = ?, list_id = ?, status = ?
          WHERE id = ?`,
       )
       .run(
@@ -351,6 +357,7 @@ export class ReminderStore {
         next.timezone,
         next.recurrence,
         next.checkContext ? 1 : 0,
+        next.listId,
         next.status,
         id,
       );

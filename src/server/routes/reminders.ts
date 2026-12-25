@@ -6,10 +6,15 @@ import {
 } from '../../features/reminders.js';
 import type { ReminderStatus } from '../../types.js';
 import type { SettingsStore } from '../../features/settings.js';
+import type { ListsStore } from '../../features/lists.js';
 import type { AppEnv } from '../middleware.js';
 import { parseIntId, parseJsonBody, parseLimitQuery } from '../http.js';
 
-export function createReminderRoutes(reminders: ReminderStore, settings: SettingsStore) {
+export function createReminderRoutes(
+  reminders: ReminderStore,
+  settings: SettingsStore,
+  lists?: ListsStore,
+) {
   const app = new Hono<AppEnv>();
 
   app.get('/', (c) => {
@@ -37,6 +42,9 @@ export function createReminderRoutes(reminders: ReminderStore, settings: Setting
       }),
     });
     if (!parsed.ok) return parsed.response;
+    if (parsed.data.listId != null && lists && !lists.getList(parsed.data.listId)) {
+      return c.json({ error: `List #${parsed.data.listId} not found` }, 400);
+    }
     const reminder = reminders.create(parsed.data);
     return c.json({ reminder }, 201);
   });
@@ -46,6 +54,9 @@ export function createReminderRoutes(reminders: ReminderStore, settings: Setting
     if (!idRes.ok) return idRes.response;
     const parsed = await parseJsonBody(c, reminderUpdateSchema, 'Invalid update payload');
     if (!parsed.ok) return parsed.response;
+    if (parsed.data.listId != null && lists && !lists.getList(parsed.data.listId)) {
+      return c.json({ error: `List #${parsed.data.listId} not found` }, 400);
+    }
     const updated = reminders.update(idRes.id, parsed.data);
     if (!updated) return c.json({ error: 'Reminder not found' }, 404);
     return c.json({ reminder: updated });

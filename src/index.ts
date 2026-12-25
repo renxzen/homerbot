@@ -114,6 +114,7 @@ async function main() {
     settings,
     modelProfiles,
     auth,
+    lists,
   });
 
   const app = createApp({

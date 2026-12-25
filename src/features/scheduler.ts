@@ -3,6 +3,7 @@ import type { ActivityStore } from './activity.js';
 import { formatInTimezone, type ReminderStore } from './reminders.js';
 import { checkReminderContext } from './reminder-context.js';
 import type { ModerationStore } from './moderation.js';
+import type { ListsStore } from './lists.js';
 import type { SettingsStore } from './settings.js';
 import type { ModelProfilesStore } from './model-profiles.js';
 import type { OpenRouterClient } from '../llm/openrouter.js';
@@ -13,12 +14,14 @@ const TICK_INTERVAL_MS = 15_000;
 const OVERDUE_GRACE_MS = 24 * 60 * 60 * 1000; // 24h catch-up note threshold
 const PRUNE_EVERY_TICKS = 240; // ~1 hour
 const CONTEXT_CHECK_MAX_MESSAGES = 40;
+const REMINDER_LIST_MAX_ITEMS = 50;
 
 export interface SchedulerContextDeps {
-  openrouter: OpenRouterClient;
-  settings: SettingsStore;
+  openrouter?: OpenRouterClient;
+  settings?: SettingsStore;
   modelProfiles?: ModelProfilesStore;
   auth?: AuthService;
+  lists?: ListsStore;
 }
 
 export class BotScheduler {
@@ -89,7 +92,7 @@ export class BotScheduler {
             : '';
 
           let contextNote = '';
-          if (rem.checkContext && this.contextDeps) {
+          if (rem.checkContext && this.contextDeps?.openrouter && this.contextDeps?.settings) {
             try {
               const sinceMs = rem.sentAtMs ?? rem.createdAtMs;
               const recent = this.wa.getRecentMessages(
@@ -125,7 +128,26 @@ export class BotScheduler {
             }
           }
 
-          const text = `⏰ *Reminder:* ${mentionPrefix}${rem.message}${delayNote}${contextNote}`;
+          let listBlock = '';
+          if (rem.listId !== null && this.contextDeps?.lists) {
+            const linked = this.contextDeps.lists.getListWithItems(rem.listId);
+            if (linked && (linked.scope === rem.chatJid || linked.scope === 'global')) {
+              const openItems = linked.items.filter((i) => !i.done);
+              if (openItems.length === 0) {
+                listBlock = `\n\n📋 *${linked.name}*: _(all items completed / empty)_`;
+              } else {
+                const shown = openItems.slice(0, REMINDER_LIST_MAX_ITEMS);
+                const extra = openItems.length - shown.length;
+                const lines = shown.map((i) => `• ${i.text}`);
+                if (extra > 0) {
+                  lines.push(`_…and ${extra} more item${extra === 1 ? '' : 's'}_`);
+                }
+                listBlock = `\n\n📋 *${linked.name}* (${openItems.length} open):\n${lines.join('\n')}`;
+              }
+            }
+          }
+
+          const text = `⏰ *Reminder:* ${mentionPrefix}${rem.message}${listBlock}${delayNote}${contextNote}`;
 
           try {
             await this.wa.sendText(rem.chatJid, text, {

@@ -111,7 +111,7 @@ export function createApp(deps: ServerDeps) {
       activity: deps.activity,
     }),
   );
-  api.route('/reminders', createReminderRoutes(deps.reminders, deps.settings));
+  api.route('/reminders', createReminderRoutes(deps.reminders, deps.settings, deps.lists));
   api.route(
     '/moderation',
     createModerationRoutes(deps.moderation, deps.router, {

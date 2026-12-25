@@ -8,6 +8,7 @@ import {
   Ban,
   RefreshCw,
   Eye,
+  ListTodo,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -18,7 +19,7 @@ import {
   formatRelativeTime,
   shortJid,
 } from '../lib/format';
-import type { ChatRecord, Recurrence, ReminderRecord, ReminderStatus } from '../types';
+import type { ChatRecord, ListWithItems, Recurrence, ReminderRecord, ReminderStatus } from '../types';
 import { RecurrenceBadge, ReminderStatusBadge } from '../components/Badges';
 import { Modal, ConfirmDialog } from '../components/Modal';
 import { Toggle } from '../components/Toggle';
@@ -33,6 +34,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
   const [statusTab, setStatusTab] = useState<ReminderStatus>('pending');
   const [reminders, setReminders] = useState<ReminderRecord[]>([]);
   const [chats, setChats] = useState<ChatRecord[]>([]);
+  const [lists, setLists] = useState<ListWithItems[]>([]);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -45,6 +47,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
   const [formTimezone, setFormTimezone] = useState(defaultTimezone || 'America/Lima');
   const [formRecurrence, setFormRecurrence] = useState<Recurrence>('none');
   const [formCheckContext, setFormCheckContext] = useState(false);
+  const [formListId, setFormListId] = useState<string>('');
   const [saving, setSaving] = useState(false);
 
   // Confirm delete
@@ -61,6 +64,10 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
       .getChats()
       .then((res) => setChats(res.chats))
       .catch(() => {});
+    api
+      .getLists()
+      .then((res) => setLists(res.lists))
+      .catch(() => {});
   }, []);
 
   const chatMap = useMemo(() => {
@@ -68,6 +75,19 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
     for (const c of chats) m.set(c.jid, c.name || shortJid(c.jid));
     return m;
   }, [chats]);
+
+  const listMap = useMemo(() => {
+    const m = new Map<number, ListWithItems>();
+    for (const l of lists) m.set(l.id, l);
+    return m;
+  }, [lists]);
+
+  const availableListsForForm = useMemo(() => {
+    const selectedId = formListId ? Number(formListId) : null;
+    return lists.filter(
+      (l) => l.scope === 'global' || l.scope === formChatJid || (selectedId !== null && l.id === selectedId)
+    );
+  }, [lists, formChatJid, formListId]);
 
   const loadReminders = useCallback(async () => {
     setLoading(true);
@@ -94,6 +114,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
     setFormDateTime(epochMsToDateTimeLocal(Date.now() + 3600_000, tz));
     setFormRecurrence('none');
     setFormCheckContext(false);
+    setFormListId('');
     setModalOpen(true);
   };
 
@@ -106,6 +127,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
     setFormDateTime(epochMsToDateTimeLocal(rem.dueAtMs, tz));
     setFormRecurrence(rem.recurrence);
     setFormCheckContext(Boolean(rem.checkContext));
+    setFormListId(rem.listId !== null ? String(rem.listId) : '');
     setModalOpen(true);
   };
 
@@ -125,6 +147,9 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
       return;
     }
 
+    const parsedListId = formListId ? Number.parseInt(formListId, 10) : null;
+    const listId = parsedListId !== null && Number.isFinite(parsedListId) ? parsedListId : null;
+
     setSaving(true);
     try {
       if (editing) {
@@ -135,6 +160,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
           timezone: formTimezone,
           recurrence: formRecurrence,
           checkContext: formCheckContext,
+          listId,
         });
         toast.success('Reminder updated.');
       } else {
@@ -145,6 +171,7 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
           timezone: formTimezone,
           recurrence: formRecurrence,
           checkContext: formCheckContext,
+          listId,
         });
         toast.success('Reminder scheduled.');
       }
@@ -273,6 +300,15 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <RecurrenceBadge recurrence={rem.recurrence} />
+                          {rem.listId !== null && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700"
+                              title="Appends live unchecked items from this list when sent"
+                            >
+                              <ListTodo className="h-3 w-3" />
+                              {listMap.get(rem.listId)?.name ?? `List #${rem.listId}`}
+                            </span>
+                          )}
                           {rem.checkContext && (
                             <span
                               className="inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700"
@@ -395,7 +431,16 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
             {chats.length > 0 ? (
               <select
                 value={formChatJid}
-                onChange={(e) => setFormChatJid(e.target.value)}
+                onChange={(e) => {
+                  const nextJid = e.target.value;
+                  setFormChatJid(nextJid);
+                  if (formListId) {
+                    const selected = listMap.get(Number(formListId));
+                    if (selected && selected.scope !== 'global' && selected.scope !== nextJid) {
+                      setFormListId('');
+                    }
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               >
                 <option value="">Select a chat...</option>
@@ -488,6 +533,28 @@ export function RemindersPage({ defaultTimezone }: RemindersPageProps) {
               <option value="monthly">Monthly</option>
               <option value="yearly">Yearly</option>
             </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Attach Live List{' '}
+              <span className="font-normal text-slate-400">(optional)</span>
+            </label>
+            <select
+              value={formListId}
+              onChange={(e) => setFormListId(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            >
+              <option value="">None (message only)</option>
+              {availableListsForForm.map((l) => (
+                <option key={l.id} value={String(l.id)}>
+                  {l.name} ({l.scope === 'global' ? 'Global' : 'Chat'} · {l.openCount} open)
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-slate-500">
+              When the reminder fires, the list&apos;s current unchecked items are automatically appended.
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">

@@ -18,7 +18,7 @@ import {
 import type { PlacesService } from '../features/places.js';
 import type { ChatSenderInfo } from '../wa/client.js';
 import { normalizeJidBase, normalizeJidToPhone } from '../wa/parser.js';
-import type { ParsedLocation, Recurrence, RuleMode } from '../types.js';
+import type { ListItemRecord, ParsedLocation, Recurrence, RuleMode } from '../types.js';
 
 export interface ToolExecutionContext {
   chatJid: string;
@@ -156,6 +156,16 @@ export const BOT_TOOLS: FunctionToolDefinition[] = [
             type: 'boolean',
             description:
               'Set true for follow-up reminders where checking whether someone already responded or completed it in chat before the reminder fires is helpful (e.g. asking someone for an opinion or update). Leave false for fixed events like birthdays or chores.',
+          },
+          list_id: {
+            type: 'integer',
+            description:
+              'Optional numeric ID of a list to link live to this reminder. When the reminder fires, the bot automatically appends the list\'s current unchecked items.',
+          },
+          list_name: {
+            type: 'string',
+            description:
+              'Optional name of a list to link live to this reminder (alternative to list_id). When the reminder fires, the bot automatically appends the list\'s current unchecked items.',
           },
         },
         required: ['message'],
@@ -813,6 +823,35 @@ async function dispatchTool(
             'No WhatsApp delivery chat selected for reminders. Pick a target chat in the Dashboard Chat header first.',
         };
       }
+
+      let linkedList: { id: number; name: string; openCount: number } | null = null;
+      const hasListRef =
+        (args.list_id !== undefined && args.list_id !== null) ||
+        (typeof args.list_name === 'string' && args.list_name.trim().length > 0);
+      if (hasListRef) {
+        if (!stores.lists) {
+          return { error: 'Lists storage is not available.' };
+        }
+        const resolvedList = resolveListForTool(
+          { list_id: args.list_id, name: args.list_name },
+          ctx,
+          stores.lists,
+        );
+        if (!resolvedList.ok) {
+          return { error: resolvedList.error };
+        }
+        if (resolvedList.list.scope !== 'global' && resolvedList.list.scope !== targetChatJid) {
+          return {
+            error: `List "${resolvedList.list.name}" belongs to a different chat and cannot be linked to a reminder for this chat.`,
+          };
+        }
+        linkedList = {
+          id: resolvedList.list.id,
+          name: resolvedList.list.name,
+          openCount: resolvedList.list.openCount,
+        };
+      }
+
       const reminder = stores.reminders.create({
         chatJid: targetChatJid,
         creatorJid: ctx.senderJid,
@@ -821,11 +860,13 @@ async function dispatchTool(
         timezone: ctx.timezone,
         recurrence,
         checkContext: Boolean(args.check_context),
+        listId: linkedList?.id ?? null,
       });
       return {
         ok: true,
         reminder,
         formattedDue: formatInTimezone(reminder.dueAtMs, reminder.timezone),
+        ...(linkedList ? { linkedList } : {}),
       };
     }
 
@@ -844,6 +885,9 @@ async function dispatchTool(
         reminders: items.map((r) => ({
           ...r,
           formattedDue: formatInTimezone(r.dueAtMs, r.timezone),
+          ...(r.listId && stores.lists
+            ? { linkedListName: stores.lists.getList(r.listId)?.name ?? null }
+            : {}),
         })),
       };
     }
@@ -1098,15 +1142,23 @@ async function dispatchTool(
         ctx.chatJid === 'global'
           ? stores.lists.listLists({
               scope: requestedScope === 'all' ? undefined : 'global',
-              withItems: false,
+              withItems: true,
             })
           : stores.lists.listLists({
               scope: requestedScope === 'global' ? 'global' : ctx.chatJid,
               includeGlobal: requestedScope === 'all' && ctx.isGlobalAdmin,
-              withItems: false,
+              withItems: true,
             });
       return {
-        lists: lists.map(({ items: _items, ...summary }) => summary),
+        lists: lists.map(({ items, ...summary }) => {
+          const latest = pickLastAddedItem(items);
+          return {
+            ...summary,
+            formattedCreatedAt: formatInTimezone(summary.createdAtMs, ctx.timezone),
+            formattedUpdatedAt: formatInTimezone(summary.updatedAtMs, ctx.timezone),
+            lastAddedItem: latest ? formatListItemForTool(latest, ctx.timezone) : null,
+          };
+        }),
       };
     }
 
@@ -1119,11 +1171,16 @@ async function dispatchTool(
       const full = stores.lists.getListWithItems(resolved.list.id);
       if (!full) return { error: `List #${resolved.list.id} not found.` };
       const includeDone = args.include_done !== false;
+      const latest = pickLastAddedItem(full.items);
+      const visibleItems = includeDone ? full.items : full.items.filter((i) => !i.done);
       return {
         ok: true,
         list: {
           ...full,
-          items: includeDone ? full.items : full.items.filter((i) => !i.done),
+          formattedCreatedAt: formatInTimezone(full.createdAtMs, ctx.timezone),
+          formattedUpdatedAt: formatInTimezone(full.updatedAtMs, ctx.timezone),
+          lastAddedItem: latest ? formatListItemForTool(latest, ctx.timezone) : null,
+          items: visibleItems.map((i) => formatListItemForTool(i, ctx.timezone)),
         },
       };
     }
@@ -1300,6 +1357,30 @@ async function dispatchTool(
     default:
       return { error: `Unknown tool: ${name}` };
   }
+}
+
+function pickLastAddedItem(items: ListItemRecord[]): ListItemRecord | null {
+  let latest: ListItemRecord | null = null;
+  for (const item of items) {
+    if (
+      !latest ||
+      item.createdAtMs > latest.createdAtMs ||
+      (item.createdAtMs === latest.createdAtMs && item.id > latest.id)
+    ) {
+      latest = item;
+    }
+  }
+  return latest;
+}
+
+function formatListItemForTool(item: ListItemRecord, timezone: string) {
+  return {
+    ...item,
+    formattedCreatedAt: formatInTimezone(item.createdAtMs, timezone),
+    formattedCompletedAt: item.completedAtMs
+      ? formatInTimezone(item.completedAtMs, timezone)
+      : null,
+  };
 }
 
 export async function executeToolWithResult(

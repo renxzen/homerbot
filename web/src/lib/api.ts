@@ -153,6 +153,7 @@ export interface ReminderInput {
   timezone?: string;
   recurrence?: Recurrence;
   checkContext?: boolean;
+  listId?: number | null;
 }
 
 export interface ModerationRuleInput {

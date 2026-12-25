@@ -182,6 +182,7 @@ export interface ReminderRecord {
   timezone: string;
   recurrence: Recurrence;
   checkContext: boolean;
+  listId: number | null;
   status: ReminderStatus;
   lastError: string | null;
   createdAtMs: number;

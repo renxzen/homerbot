@@ -11,6 +11,7 @@ import { MemoryStore } from '../src/features/memory.js';
 import { ReminderStore } from '../src/features/reminders.js';
 import { ModerationStore } from '../src/features/moderation.js';
 import { ListsStore } from '../src/features/lists.js';
+import { BotScheduler } from '../src/features/scheduler.js';
 import { ActivityStore } from '../src/features/activity.js';
 import {
   applyMemoryOptimization,
@@ -789,5 +790,233 @@ describe('Lists feature (store, tools RBAC, commands, and HTTP API)', () => {
     });
     expect(delListRes.status).toBe(200);
     expect(lists.getList(created.id)).toBeNull();
+  });
+
+  it('returns timezone-formatted timestamps and lastAddedItem in list_lists and get_list tools', async () => {
+    const shopping = lists.createList({
+      scope: CHAT_A,
+      name: 'Weekly Shopping',
+      items: ['Milk'],
+      createdBy: MEMBER_JID,
+      createdByName: 'Alice Example',
+    });
+    const added = lists.addItems(shopping.id, ['Coffee beans'], GROUP_ADMIN_JID, 'Bob Example');
+    const coffeeId = added[0]!.id;
+    lists.updateItem(coffeeId, { done: true });
+
+    const ctx: ToolExecutionContext = {
+      chatJid: CHAT_A,
+      senderJid: MEMBER_JID,
+      senderName: 'Alice Example',
+      timezone: 'America/Lima',
+      isGlobalAdmin: false,
+      canManageChatData: false,
+      canModerateChat: false,
+      useGlobalMemories: true,
+    };
+
+    const listed = await callTool('list_lists', {}, ctx, stores);
+    const summary = (listed.lists as Array<Record<string, unknown>>).find(
+      (l) => l.id === shopping.id,
+    )!;
+    expect(typeof summary.formattedCreatedAt).toBe('string');
+    expect(typeof summary.formattedUpdatedAt).toBe('string');
+    const summaryLast = summary.lastAddedItem as Record<string, unknown>;
+    expect(summaryLast.text).toBe('Coffee beans');
+    expect(summaryLast.createdByName).toBe('Bob Example');
+    expect(typeof summaryLast.formattedCreatedAt).toBe('string');
+    expect(typeof summaryLast.formattedCompletedAt).toBe('string');
+
+    // Even when include_done is false, lastAddedItem still identifies the latest added item
+    const detailed = await callTool(
+      'get_list',
+      { name: 'Weekly Shopping', include_done: false },
+      ctx,
+      stores,
+    );
+    expect(detailed.ok).toBe(true);
+    const listObj = detailed.list as Record<string, unknown>;
+    expect(typeof listObj.formattedCreatedAt).toBe('string');
+    expect(typeof listObj.formattedUpdatedAt).toBe('string');
+    const detailLast = listObj.lastAddedItem as Record<string, unknown>;
+    expect(detailLast.text).toBe('Coffee beans');
+    expect(detailLast.createdByName).toBe('Bob Example');
+    const visibleItems = listObj.items as Array<Record<string, unknown>>;
+    expect(visibleItems).toHaveLength(1);
+    expect(visibleItems[0]!.text).toBe('Milk');
+    expect(typeof visibleItems[0]!.formattedCreatedAt).toBe('string');
+    expect(visibleItems[0]!.formattedCompletedAt).toBeNull();
+  });
+
+  it('links reminders to live lists via create_reminder, scheduler delivery, and /api/reminders', async () => {
+    const shopping = lists.createList({
+      scope: CHAT_A,
+      name: "This Week's Shopping",
+      items: ['Milk', 'Eggs'],
+      createdBy: MEMBER_JID,
+      createdByName: 'Alice Example',
+    });
+    const globalList = lists.createList({
+      scope: 'global',
+      name: 'Private Global List',
+      items: ['Secret task'],
+    });
+
+    const groupAdminCtx: ToolExecutionContext = {
+      chatJid: CHAT_A,
+      senderJid: GROUP_ADMIN_JID,
+      senderName: 'Bob Example',
+      timezone: 'America/Lima',
+      isGlobalAdmin: false,
+      canManageChatData: true,
+      canModerateChat: true,
+      useGlobalMemories: true,
+    };
+
+    // Per-group admin cannot link a global list
+    const deniedGlobal = await callTool(
+      'create_reminder',
+      {
+        message: 'Check global list',
+        iso_datetime: '2026-12-25T10:00',
+        list_id: globalList.id,
+      },
+      groupAdminCtx,
+      stores,
+    );
+    expect(deniedGlobal.error).toMatch(/global admins/i);
+
+    // Link by list_name
+    const createdRem = await callTool(
+      'create_reminder',
+      {
+        message: 'Time to go shopping!',
+        iso_datetime: '2026-12-25T10:00',
+        list_name: "This Week's Shopping",
+      },
+      groupAdminCtx,
+      stores,
+    );
+    expect(createdRem.ok).toBe(true);
+    const remObj = createdRem.reminder as { id: number; listId: number | null; dueAtMs: number };
+    expect(remObj.listId).toBe(shopping.id);
+    expect((createdRem.linkedList as { name: string }).name).toBe("This Week's Shopping");
+
+    // list_reminders includes linkedListName
+    const listedRems = await callTool('list_reminders', {}, groupAdminCtx, stores);
+    const firstRem = (listedRems.reminders as Array<Record<string, unknown>>)[0]!;
+    expect(firstRem.linkedListName).toBe("This Week's Shopping");
+
+    // Mutate the list AFTER creating the reminder: mark Milk done and add Avocados
+    lists.updateItem(shopping.items[0]!.id, { done: true });
+    lists.addItems(shopping.id, ['Avocados'], MEMBER_JID, 'Alice Example');
+
+    // Deliver via BotScheduler.tick() and confirm live unchecked items are sent
+    const sentMessages: string[] = [];
+    const waStub = {
+      getStatus: () => ({
+        state: 'open',
+        connectedPhone: '51900000099',
+        connectedName: 'HomerBOT',
+        connectedLid: null,
+        lastDisconnectReason: null,
+        hasQr: false,
+        updatedAtMs: Date.now(),
+      }),
+      sendText: async (_jid: string, text: string) => {
+        sentMessages.push(text);
+        return undefined;
+      },
+      pruneMessageCache: () => {},
+    } as unknown as WaClient;
+
+    const scheduler = new BotScheduler(
+      stores.reminders,
+      stores.moderation,
+      new ActivityStore(db),
+      waStub,
+      createLogger('silent'),
+      { lists },
+    );
+
+    await scheduler.tick(remObj.dueAtMs + 1000);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toContain('Time to go shopping!');
+    expect(sentMessages[0]).toContain("This Week's Shopping");
+    expect(sentMessages[0]).toContain('• Eggs');
+    expect(sentMessages[0]).toContain('• Avocados');
+    expect(sentMessages[0]).not.toContain('• Milk');
+
+    // Deleting a linked list sets list_id to NULL cleanly (ON DELETE SET NULL)
+    const rem2 = stores.reminders.create({
+      chatJid: CHAT_A,
+      message: 'Another reminder',
+      dueAtMs: Date.now() + 60_000,
+      timezone: 'America/Lima',
+      listId: shopping.id,
+    });
+    expect(rem2.listId).toBe(shopping.id);
+    lists.deleteList(shopping.id);
+    expect(stores.reminders.get(rem2.id)?.listId).toBeNull();
+
+    // REST API /api/reminders validates listId
+    const config = loadConfig({
+      DATA_DIR: '/tmp/homerbot-rem-list-api',
+      DASHBOARD_ORIGIN,
+      DASHBOARD_SECURE_COOKIE: 'false',
+    });
+    const auth = new AuthService(db);
+    await auth.ensureAdminUser(ADMIN_USER, ADMIN_PASS);
+    const app = createApp({
+      config,
+      logger: createLogger('silent'),
+      auth,
+      rateLimiter: new LoginRateLimiter(),
+      wa: waStub,
+      settings: new SettingsStore(db, config),
+      chats: new ChatsStore(db),
+      memories: stores.memories,
+      reminders: stores.reminders,
+      moderation: stores.moderation,
+      lists,
+      activity: new ActivityStore(db),
+      openrouter: {} as OpenRouterClient,
+      router: {} as MessageRouter,
+      staticDir: '/tmp/homerbot-nonexistent-static',
+    });
+
+    const loginRes = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: DASHBOARD_ORIGIN },
+      body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASS }),
+    });
+    const cookie = extractSessionCookie(loginRes.headers.get('set-cookie'));
+    const headers = { cookie, origin: DASHBOARD_ORIGIN, 'content-type': 'application/json' };
+
+    const badRes = await app.request('/api/reminders', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        chatJid: CHAT_A,
+        message: 'Invalid list ref',
+        dueAtMs: Date.now() + 120_000,
+        listId: 999999,
+      }),
+    });
+    expect(badRes.status).toBe(400);
+
+    const okRes = await app.request('/api/reminders', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        chatJid: CHAT_A,
+        message: 'Linked via API',
+        dueAtMs: Date.now() + 120_000,
+        listId: globalList.id,
+      }),
+    });
+    expect(okRes.status).toBe(201);
+    const okJson = (await okRes.json()) as { reminder: { listId: number | null } };
+    expect(okJson.reminder.listId).toBe(globalList.id);
   });
 });
