@@ -4,6 +4,7 @@ import {
   MessageCircle,
   MessageSquare,
   Brain,
+  ListTodo,
   Bell,
   ShieldAlert,
   Settings,
@@ -19,6 +20,7 @@ export type RoutePath =
   | '/chat'
   | '/chats'
   | '/memories'
+  | '/lists'
   | '/reminders'
   | '/moderation'
   | '/settings';
@@ -58,6 +60,10 @@ const pageTitles: Record<RoutePath, { title: string; subtitle: string }> = {
     title: 'Memories',
     subtitle: 'Searchable long-term facts scoped globally or per chat',
   },
+  '/lists': {
+    title: 'Lists',
+    subtitle: 'Shared checklists & to-do lists scoped globally or per chat',
+  },
   '/reminders': {
     title: 'Reminders',
     subtitle: 'Scheduled & recurring WhatsApp notifications',
@@ -89,6 +95,7 @@ export function Layout({
     { path: '/chat', label: 'Chat', icon: MessageCircle },
     { path: '/chats', label: 'Chats', icon: MessageSquare },
     { path: '/memories', label: 'Memories', icon: Brain },
+    { path: '/lists', label: 'Lists', icon: ListTodo },
     { path: '/reminders', label: 'Reminders', icon: Bell },
     {
       path: '/moderation',

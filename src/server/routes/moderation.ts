@@ -24,6 +24,12 @@ const evalTestSchema = z.object({
   ruleLabel: z.string().trim().max(200).optional(),
 });
 
+const ruleChatAttachSchema = z
+  .object({
+    chatJid: z.string().trim().min(1).max(120),
+  })
+  .strict();
+
 export function createModerationRoutes(
   moderation: ModerationStore,
   router: MessageRouter,
@@ -37,7 +43,8 @@ export function createModerationRoutes(
 
   app.get('/rules', (c) => {
     const chatJid = c.req.query('chatJid') || undefined;
-    const rules = moderation.listRules({ chatJid, enabledOnly: false, includeGlobal: true });
+    const includeGlobal = c.req.query('includeGlobal') !== 'false';
+    const rules = moderation.listRules({ chatJid, enabledOnly: false, includeGlobal });
     return c.json({ rules });
   });
 
@@ -73,6 +80,36 @@ export function createModerationRoutes(
     const ok = moderation.deleteRule(idRes.id);
     if (!ok) return c.json({ error: 'Rule not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  app.post('/rules/:id/chats', async (c) => {
+    const idRes = parseIntId(c, 'rule ID');
+    if (!idRes.ok) return idRes.response;
+    const parsed = await parseJsonBody(c, ruleChatAttachSchema, 'chatJid is required');
+    if (!parsed.ok) return parsed.response;
+    const existing = moderation.getRule(idRes.id);
+    if (!existing) return c.json({ error: 'Rule not found' }, 404);
+    if (existing.isGlobal) {
+      return c.json({ error: 'Cannot attach individual chats to a global rule' }, 400);
+    }
+    const updated = moderation.addChatToRule(idRes.id, parsed.data.chatJid);
+    return c.json({ rule: updated });
+  });
+
+  app.delete('/rules/:id/chats/:chatJid', (c) => {
+    const idRes = parseIntId(c, 'rule ID');
+    if (!idRes.ok) return idRes.response;
+    const chatJid = decodeURIComponent(c.req.param('chatJid'));
+    const existing = moderation.getRule(idRes.id);
+    if (!existing) return c.json({ error: 'Rule not found' }, 404);
+    if (existing.isGlobal) {
+      return c.json(
+        { error: 'Cannot remove an individual chat from a global rule; disable global rules for that chat instead' },
+        400,
+      );
+    }
+    const updated = moderation.removeChatFromRule(idRes.id, chatJid);
+    return c.json({ rule: updated });
   });
 
   app.post('/eval/test', async (c) => {

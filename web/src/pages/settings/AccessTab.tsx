@@ -88,23 +88,6 @@ export function AccessTab({ form, onChange }: AccessTabProps) {
               />
             </div>
           </div>
-
-          <div className="grid grid-cols-1 gap-3 p-5 lg:grid-cols-3 lg:items-start">
-            <div>
-              <div className="text-sm font-medium text-slate-900">Memory Writers</div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Trusted non-admins allowed to <strong>add</strong> chat-scoped memories. Global
-                memories and deletions stay admin-only.
-              </p>
-            </div>
-            <div className="lg:col-span-2">
-              <PhoneChipInput
-                values={form.memory_writer_numbers}
-                onChange={(next) => onChange({ memory_writer_numbers: next })}
-                placeholder="Add trusted writer number"
-              />
-            </div>
-          </div>
         </div>
       </section>
     </div>

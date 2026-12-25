@@ -314,7 +314,7 @@ describe('ModerationStore & helpers', () => {
     expect(matchB!.mode).toBe('log');
   });
 
-  it('supports multi-chat rule scoping, updates, and global-only filtering', () => {
+  it('supports multi-chat rule scoping, explicit isGlobal, add/remove chat helpers, and global-only filtering', () => {
     const multiRule = moderation.createRule({
       chatJids: ['chatA@g.us', 'chatB@g.us', 'chatA@g.us'],
       pattern: 'tiktok.com',
@@ -322,6 +322,7 @@ describe('ModerationStore & helpers', () => {
       mode: 'notify',
     });
 
+    expect(multiRule.isGlobal).toBe(false);
     expect(multiRule.chatJid).toBeNull();
     expect(multiRule.chatJids).toEqual(['chatA@g.us', 'chatB@g.us']);
 
@@ -331,12 +332,37 @@ describe('ModerationStore & helpers', () => {
     expect(moderation.listRules({ chatJid: null })).toHaveLength(0);
 
     const updated = moderation.updateRule(multiRule.id, { chatJids: ['chatB@g.us'] });
+    expect(updated?.isGlobal).toBe(false);
     expect(updated?.chatJid).toBe('chatB@g.us');
     expect(updated?.chatJids).toEqual(['chatB@g.us']);
     expect(moderation.findMatchingRule('chatA@g.us', 'check tiktok.com/x')).toBeNull();
     expect(moderation.findMatchingRule('chatB@g.us', 'check tiktok.com/y')?.id).toBe(multiRule.id);
 
-    const madeGlobal = moderation.updateRule(multiRule.id, { chatJids: [] });
+    // Clearing chatJids keeps isGlobal=false (unassigned, NOT global)
+    const unassigned = moderation.updateRule(multiRule.id, { chatJids: [] });
+    expect(unassigned?.isGlobal).toBe(false);
+    expect(unassigned?.chatJid).toBeNull();
+    expect(unassigned?.chatJids).toEqual([]);
+    expect(moderation.listRules({ chatJid: null })).toHaveLength(0);
+    expect(moderation.findMatchingRule('chatC@g.us', 'check tiktok.com/z')).toBeNull();
+
+    // addChatToRule / removeChatFromRule manage assignments and never turn a rule global
+    const attached = moderation.addChatToRule(multiRule.id, 'chatA@g.us');
+    expect(attached?.isGlobal).toBe(false);
+    expect(attached?.chatJid).toBe('chatA@g.us');
+    expect(attached?.chatJids).toEqual(['chatA@g.us']);
+    expect(moderation.findMatchingRule('chatA@g.us', 'check tiktok.com/x')?.id).toBe(multiRule.id);
+
+    const detached = moderation.removeChatFromRule(multiRule.id, 'chatA@g.us');
+    expect(detached?.isGlobal).toBe(false);
+    expect(detached?.chatJid).toBeNull();
+    expect(detached?.chatJids).toEqual([]);
+    expect(moderation.listRules({ chatJid: null })).toHaveLength(0);
+    expect(moderation.findMatchingRule('chatA@g.us', 'check tiktok.com/x')).toBeNull();
+
+    // Explicitly passing isGlobal: true makes the rule global
+    const madeGlobal = moderation.updateRule(multiRule.id, { isGlobal: true, chatJids: [] });
+    expect(madeGlobal?.isGlobal).toBe(true);
     expect(madeGlobal?.chatJid).toBeNull();
     expect(madeGlobal?.chatJids).toEqual([]);
     expect(moderation.listRules({ chatJid: null })).toHaveLength(1);

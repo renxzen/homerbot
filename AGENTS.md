@@ -21,7 +21,7 @@ src/
 ├── types.ts                  # Shared backend domain types (mirror changes in web/src/types.ts)
 ├── db/
 │   ├── index.ts              # openDatabase() (WAL, foreign_keys, busy_timeout)
-│   └── migrations.ts         # Versioned idempotent SQLite migrations (currently v1–v13)
+│   └── migrations.ts         # Versioned idempotent SQLite migrations (currently v1–v15)
 ├── wa/
 │   ├── client.ts             # Baileys socket, QR/pairing, invite lookup/join, botSentIds, caches
 │   ├── parser.ts             # unwrapMessage, normalizeJidBase/Phone, mentions/quoted/image parsing
@@ -45,6 +45,7 @@ src/
 │   ├── web-search.ts         # openrouter:web_search builder + SearXNG JSON client
 │   ├── locations.ts          # SQLite member_locations store + TTL/freshness + LID/PN resolution
 │   ├── places.ts             # Google Places API (New) Text Search client (openNow, distance)
+│   ├── lists.ts              # SQLite lists + list_items store (per-chat & global checklists)
 │   ├── scheduler.ts          # 15s ticker: expire pending deletions, deliver due reminders, hourly prune (messages/activity/sessions)
 │   ├── vision.ts             # downloadMediaMessage -> base64 data URL (5 MB, jpeg/png/webp; reuses parser.unwrapMessage)
 │   └── activity.ts           # Dashboard activity log store
@@ -56,7 +57,7 @@ src/
     ├── http.ts               # Shared route helpers: parseJsonBody(), parseIntId(), parseLimitQuery()
     ├── middleware.ts         # requireAuth, CSRF Origin check, client IP helper
     ├── app.ts                # Hono app, /health, /api/*, static SPA fallback
-    └── routes/               # auth, wa, chat, chats, memories, reminders, moderation, settings, activity
+    └── routes/               # auth, wa, chat, chats, memories, lists, reminders, moderation, settings, activity
 web/
 ├── src/types.ts              # Self-contained mirror of src/types.ts (Docker web-build only copies web/)
 ├── src/lib/
@@ -66,7 +67,7 @@ web/
 │   └── useChats.ts           # Shared hook returning { chats, chatMap, chatName, reload }
 ├── src/components/           # Layout, Modal (portal!), ModalFormFooter, Toast (memoized), Toggle, ChipInput, PhoneChipInput, EmptyState, Badges
 └── src/pages/
-    ├── LoginPage.tsx, OverviewPage.tsx, ChatPage.tsx, RemindersPage.tsx
+    ├── LoginPage.tsx, OverviewPage.tsx, ChatPage.tsx, ListsPage.tsx, RemindersPage.tsx
     ├── ChatsPage.tsx         # + chats/{AddChatModal,InviteLinkModal,ConfigureChatModal}
     ├── MemoriesPage.tsx      # + memories/OptimizeMemoriesModal
     ├── ModerationPage.tsx    # + moderation/{ModerationRuleModal,PendingDeletionsTab,ModerationLogsTab}
@@ -94,7 +95,8 @@ tests/                        # Vitest unit & Hono integration tests
 6. **Per-chat safety defaults.**
    - Auto-discovered chats default to `respond_mode = 'disabled'` and `moderate_enabled = 0` unless `ALLOW_ALL_CHATS=true`.
 7. **Moderation modes & permission hierarchy.**
-   - Rule scoping: `moderation_rule_chats` join table (v10) backs `ModerationRuleRecord.chatJids` (`[]` = global, `1` = single chat with `chatJid` mirrored, `>1` = multi-chat with `chatJid: null`). Non-global admins can only remove single-chat rules belonging to their own chat.
+   - Rule scoping: `moderation_rule_chats` join table (v10) backs `ModerationRuleRecord.chatJids`, with an explicit `isGlobal` boolean (v14). Clearing `chatJids` or removing the last chat via `removeChatFromRule()` keeps `isGlobal: false` (unassigned, never silently promoted to global). Non-global admins can only remove single-chat rules belonging to their own chat.
+   - Auto-activation of chat-assigned rules: `MessageRouter` runs chat-assigned moderation rules on a group even when `chat.moderateEnabled === false`, while `chat.moderateEnabled` gates **global** rules (`isGlobal: true`) only. `chats.countEnabled()` also counts chats with active chat-assigned rules. Manage rule attachments via `POST /api/moderation/rules/:id/chats` and `DELETE /api/moderation/rules/:id/chats/:chatJid` (both reject global rules with HTTP `400`).
    - Vision moderation (v11): per-rule `inspectImages` requires `evalPrompt` and runs a text → image waterfall in `router.ts` (text/System 1 short-circuits first; only if false and `parsed.hasImage` does it lazily call `extractImageDataUrl(raw, false)` and `evaluateImageWithVision()` on `settings.openrouter_vision_model` with `maxTokens: 1024`, failing open and never inspecting quoted images or storing base64). `parseModerationDecision()` tolerates truncated JSON objects when the boolean field is already present.
    - System 1 binary classifiers: both `evaluateMessageWithSystem1()` (`src/features/moderation-eval.ts`) and `checkReminderContext()` (`src/features/reminder-context.ts`) share `runSystem1BinaryEval()` for Decisions API + chat completion fallback.
    - Moderation self-awareness: for groups, `BotAgent` injects `moderateEnabled`, `botIsAdmin` (`botCanDelete`), active rule summaries, and the last `settings.moderation_context_limit` (default `10`, `0–50`) non-error moderation actions performed in that chat into the system prompt so the bot accurately knows its moderator role and recent deletions.
@@ -105,13 +107,14 @@ tests/                        # Vitest unit & Hono integration tests
      2. **Per-Group Configured Admin** (`chats.adminNumbers`): moderation + chat-scoped memories/reminders for *their* group only.
      3. **WhatsApp Group Admin** (when `chat.trustWaGroupAdmins === true`): moderation (`!mod`, `!delete`, confirm approvals) in that group.
      4. **Regular Member**: read/chat according to `respondMode`; cannot mutate state even via prompt injection.
-   - Memory & rule RBAC parity: `list_memories` / `!mem list` are restricted to `canManageChatData || isGlobalAdmin`; `search_memories` / `!mem search` and `BotAgent` system-prompt injection (`retrieveRelevant`) gate `includeGlobal` on `isGlobalAdmin`. Both `src/llm/tools.ts` and `src/bot/commands.ts` share `checkDeleteMemoryPermission()` and `checkDeleteModerationRulePermission()`.
+   - Memory & rule RBAC parity: `memory_writer_numbers` / `canWriteChatMemory` have been removed (rejected by `.strict()` schemas). Any interacting member allowed to talk to the bot can save **chat-scoped** memories (`save_memory` / `!mem add`), and `BotAgent` includes proactive memory-saving instructions in its system prompt. `list_memories` / `!mem list` are restricted to `canManageChatData || isGlobalAdmin`; `save_memory` with `scope: 'global'` and `delete_memory` stay restricted; `search_memories` / `!mem search` and `BotAgent` system-prompt injection (`retrieveRelevant`) gate `includeGlobal` on `isGlobalAdmin`. `previewMemoryOptimization` instructs merging multiple memories about the same person/entity. Both `src/llm/tools.ts` and `src/bot/commands.ts` share `checkDeleteMemoryPermission()` and `checkDeleteModerationRulePermission()`.
+   - Lists scope & RBAC model (v15): `lists` and `list_items` (cascade delete) support per-chat and `global` scopes with case-insensitive unique names per scope (`findByName` prefers chat scope over global). Regular members can create/view/add/toggle/remove items on chat lists only; `delete_list` / `!list del` requires `canManageChatData || isGlobalAdmin`; global lists require `isGlobalAdmin`.
 8. **Reasoning models & temperature.**
    - Never hardcode a `temperature` in `OpenRouterClient`. Pass `temperature: settings.openrouter_temperature` and omit the field from the request body when `null` or `undefined`.
    - Always resolve `{ reasoning, bodyOverrides }` through `ModelProfilesStore.resolveRequestOptions(model, effort)` so `off` respects `reasoningToggle`, unsupported efforts clamp safely, and unsafe keys are stripped by `sanitizeBodyOverrides()`.
    - When adding a model test or lightweight call, use enough `maxTokens` (≥ 128) so thinking tokens don't truncate the output.
 9. **Database migrations & read/write hygiene.**
-   - Never modify an already-applied migration (`v1`–`v13`). Append a new `{ version: N, name: '...', up(db) { ... } }` entry to `migrations` in `src/db/migrations.ts`. All migrations run transactionally on startup.
+   - Never modify an already-applied migration (`v1`–`v15`). Append a new `{ version: N, name: '...', up(db) { ... } }` entry to `migrations` in `src/db/migrations.ts`. All migrations run transactionally on startup.
    - Keep read paths write-free (e.g., `AuthService.validateSession()` only reads; `BotScheduler` handles hourly pruning of expired sessions, cached messages, and activity logs).
 10. **Web search pluggability.**
     - `resolveWebSearchBackend(settings, searxngConfigured)` switches cleanly between `'openrouter'` (server tool `{ type: 'openrouter:web_search', parameters }`) and `'searxng'` (client-side `WEB_SEARCH_TOOL` calling `SEARXNG_BASE_URL/search?format=json` with optional `SEARXNG_API_KEY` bearer token). Never leak `SEARXNG_API_KEY` in `SettingsResponse`.
@@ -128,7 +131,7 @@ tests/                        # Vitest unit & Hono integration tests
 2. Skip normal unprefixed outgoing `fromMe` DMs to other people (unless `isSelfChat`, prefixed, or replying to a bot message).
 3. Fetch cached group metadata (60s TTL) & auto-register/update chat in `chats`.
 4. Check if message is an authorized admin reply to a `pending_deletions` prompt (`parseConfirmationReply`).
-5. If group and `chat.moderateEnabled`, run `runModeration()` → `applyModerationAction()` (`log` / `silent` / `notify` / `confirm`).
+5. If group and either chat-assigned rules exist or `chat.moderateEnabled` is true (which enables global rules), run `runModeration()` → `applyModerationAction()` (`log` / `silent` / `notify` / `confirm`).
 6. Stop if `chat.respondMode === 'disabled'`, blocked by reply whitelist, or not triggered (`startsWithPrefix`, `isSelfChat`, `always`, `isBotMentioned`, `isReplyToBot`).
 7. Run deterministic prefix command (`handlePrefixCommand`). Stop if handled or if `commands_only`.
 8. Run `runAgentReply()`: optional `extractImageDataUrl()`, typing/ack lifecycle, `BotAgent.run()` (injects Lima time, system prompt override, group moderation context, FTS5 memories, rolling history, optional `image_url`, and bounded 5-iteration tool loop), and reply quoting the triggering message.
@@ -137,7 +140,7 @@ tests/                        # Vitest unit & Hono integration tests
 
 ### Adding a New LLM Tool (including Visual / Image Tools)
 1. **Define the tool schema** in `BOT_TOOLS` in `src/llm/tools.ts` with clear JSON Schema parameter descriptions.
-2. **Implement in `dispatchTool()`** returning a plain object (`{ ok: true, ... }` or `{ error: '...' }`); `executeToolWithResult()` handles JSON serialization and `ok` status for `BotAgent`. Enforce RBAC via `ctx.isGlobalAdmin`, `ctx.canManageChatData`, `ctx.canWriteChatMemory`, or `ctx.canModerateChat`.
+2. **Implement in `dispatchTool()`** returning a plain object (`{ ok: true, ... }` or `{ error: '...' }`); `executeToolWithResult()` handles JSON serialization and `ok` status for `BotAgent`. Enforce RBAC via `ctx.isGlobalAdmin`, `ctx.canManageChatData`, or `ctx.canModerateChat`.
 3. **If the tool needs the raw image or media buffer** (e.g., OCR post-processing, receipt parsing, saving attachments, forwarding/annotating images, QR decoding, reverse lookup):
    - Extend `ToolExecutionContext` in `src/llm/tools.ts` with optional visual context (prefer a lazy getter or existing `dataUrl` so non-vision tools pay zero overhead).
    - Pass it from `src/bot/router.ts` → `BotAgent.run()` → `toolCtx`.

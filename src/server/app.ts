@@ -10,6 +10,7 @@ import type { ChatsStore } from '../features/chats.js';
 import type { MemoryStore } from '../features/memory.js';
 import type { ReminderStore } from '../features/reminders.js';
 import type { ModerationStore } from '../features/moderation.js';
+import type { ListsStore } from '../features/lists.js';
 import type { ActivityStore } from '../features/activity.js';
 import type { ConversationStore } from '../features/conversations.js';
 import type { BotAgent } from '../llm/agent.js';
@@ -24,6 +25,7 @@ import { createChatRoutes } from './routes/chats.js';
 import { createMemoryRoutes } from './routes/memories.js';
 import { createReminderRoutes } from './routes/reminders.js';
 import { createModerationRoutes } from './routes/moderation.js';
+import { createListRoutes } from './routes/lists.js';
 import { createSettingsRoutes } from './routes/settings.js';
 import { createActivityRoutes } from './routes/activity.js';
 import { createDashboardChatRoutes } from './routes/chat.js';
@@ -40,6 +42,7 @@ export interface ServerDeps {
   memories: MemoryStore;
   reminders: ReminderStore;
   moderation: ModerationStore;
+  lists?: ListsStore;
   activity: ActivityStore;
   conversations?: ConversationStore;
   agent?: BotAgent;
@@ -117,6 +120,9 @@ export function createApp(deps: ServerDeps) {
       modelProfiles: deps.modelProfiles,
     }),
   );
+  if (deps.lists) {
+    api.route('/lists', createListRoutes(deps.lists));
+  }
   api.route('/', createSettingsRoutes(deps.settings, deps.openrouter, deps.modelProfiles));
   api.route(
     '/chat',

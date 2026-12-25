@@ -61,7 +61,6 @@ export interface RuntimeSettings {
   memory_optimize_model: string | null;
   memory_optimize_effort: ReasoningEffort | null;
   allowed_reply_numbers: string[];
-  memory_writer_numbers: string[];
   reply_prefix_enabled: boolean;
   reply_prefix_text: string;
   ack_mode: AckMode;
@@ -99,7 +98,6 @@ export interface ChatRecord {
   confirmTimeoutMinutes: number | null;
   adminNumbers: string[];
   allowedReplyNumbers: string[] | null;
-  memoryWriterNumbers: string[];
   trustWaGroupAdmins: boolean;
   systemPromptOverride: string | null;
   useGlobalMemories: boolean;
@@ -118,6 +116,34 @@ export interface MemoryRecord {
   createdBy: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface ListItemRecord {
+  id: number;
+  listId: number;
+  text: string;
+  done: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAtMs: number;
+  completedAtMs: number | null;
+}
+
+export interface ListRecord {
+  id: number;
+  scope: string; // 'global' or chat_jid
+  name: string;
+  description: string;
+  createdBy: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  itemCount: number;
+  openCount: number;
+  doneCount: number;
+}
+
+export interface ListWithItems extends ListRecord {
+  items: ListItemRecord[];
 }
 
 export type MemoryMaintenanceActionType = 'update' | 'merge' | 'delete';
@@ -171,6 +197,7 @@ export interface ModerationRuleRecord {
   id: number;
   chatJid: string | null;
   chatJids: string[];
+  isGlobal: boolean;
   pattern: string;
   isRegex: boolean;
   matchType: RuleMatchType;

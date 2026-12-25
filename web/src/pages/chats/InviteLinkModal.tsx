@@ -190,8 +190,8 @@ export function InviteLinkModal({ open, onClose, onJoined }: InviteLinkModalProp
               <Toggle
                 checked={moderateEnabled}
                 onChange={setModerateEnabled}
-                label="Enable moderation"
-                description="Evaluate moderation rules in this group after joining"
+                label="Apply global moderation rules"
+                description="Evaluate global moderation rules in this group (chat-specific rules activate automatically when assigned)"
               />
             </div>
           </div>

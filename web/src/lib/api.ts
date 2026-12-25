@@ -7,6 +7,8 @@ import type {
   DashboardChatReply,
   DeleteMode,
   GroupInviteInfo,
+  ListItemRecord,
+  ListWithItems,
   MemoryRecord,
   MemoryMaintenanceAction,
   MemoryMaintenanceApplyResult,
@@ -139,7 +141,6 @@ export interface ChatUpdateInput {
   confirmTimeoutMinutes: number | null;
   adminNumbers: string[];
   allowedReplyNumbers: string[] | null;
-  memoryWriterNumbers: string[];
   trustWaGroupAdmins: boolean;
   systemPromptOverride: string | null;
   useGlobalMemories: boolean;
@@ -157,6 +158,7 @@ export interface ReminderInput {
 export interface ModerationRuleInput {
   chatJid?: string | null;
   chatJids?: string[];
+  isGlobal?: boolean;
   pattern: string;
   isRegex?: boolean;
   matchType?: RuleMatchType;
@@ -236,6 +238,28 @@ export const api = {
       })),
     }),
 
+  // Lists
+  getLists: (params: { scope?: string; includeGlobal?: boolean } = {}) =>
+    request<{ lists: ListWithItems[] }>(withQuery('/api/lists', params)),
+  createList: (body: { scope: string; name: string; description?: string; items?: string[] }) =>
+    post<{ list: ListWithItems }>('/api/lists', body),
+  updateList: (id: number, body: Partial<{ scope: string; name: string; description: string }>) =>
+    patch<{ list: ListWithItems }>(`/api/lists/${id}`, body),
+  deleteList: (id: number) => del<{ ok: true }>(`/api/lists/${id}`),
+  addListItems: (listId: number, body: { text?: string; items?: string[] }) =>
+    post<{ items: ListItemRecord[]; list: ListWithItems }>(`/api/lists/${listId}/items`, body),
+  updateListItem: (listId: number, itemId: number, body: { text?: string; done?: boolean }) =>
+    patch<{ item: ListItemRecord; list: ListWithItems }>(
+      `/api/lists/${listId}/items/${itemId}`,
+      body
+    ),
+  deleteListItem: (listId: number, itemId: number) =>
+    del<{ ok: true; list: ListWithItems }>(`/api/lists/${listId}/items/${itemId}`),
+  clearCompletedListItems: (listId: number) =>
+    post<{ ok: true; removed: number; list: ListWithItems }>(
+      `/api/lists/${listId}/clear-completed`
+    ),
+
   // Reminders
   getReminders: (
     params: { status?: ReminderStatus | ''; chatJid?: string; limit?: number } = {}
@@ -246,12 +270,20 @@ export const api = {
   deleteReminder: (id: number) => del<{ ok: true }>(`/api/reminders/${id}`),
 
   // Moderation
-  getModerationRules: (chatJid?: string) =>
-    request<{ rules: ModerationRuleRecord[] }>(withQuery('/api/moderation/rules', { chatJid })),
+  getModerationRules: (chatJid?: string, includeGlobal?: boolean) =>
+    request<{ rules: ModerationRuleRecord[] }>(
+      withQuery('/api/moderation/rules', { chatJid, includeGlobal })
+    ),
   createModerationRule: (body: ModerationRuleInput) =>
     post<{ rule: ModerationRuleRecord }>('/api/moderation/rules', body),
   updateModerationRule: (id: number, body: Partial<ModerationRuleInput>) =>
     patch<{ rule: ModerationRuleRecord }>(`/api/moderation/rules/${id}`, body),
+  addChatToModerationRule: (id: number, chatJid: string) =>
+    post<{ rule: ModerationRuleRecord }>(`/api/moderation/rules/${id}/chats`, { chatJid }),
+  removeChatFromModerationRule: (id: number, chatJid: string) =>
+    del<{ rule: ModerationRuleRecord }>(
+      `/api/moderation/rules/${id}/chats/${encodeURIComponent(chatJid)}`
+    ),
   deleteModerationRule: (id: number) => del<{ ok: true }>(`/api/moderation/rules/${id}`),
   testModerationEval: (body: { message: string; rulePrompt: string; ruleLabel?: string }) =>
     post<System1EvalTestResponse>('/api/moderation/eval/test', body),

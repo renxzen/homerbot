@@ -120,8 +120,8 @@ export function AddChatModal({ open, onClose, onAdded }: AddChatModalProps) {
           <Toggle
             checked={moderateEnabled}
             onChange={setModerateEnabled}
-            label="Enable moderation"
-            description="Evaluate moderation rules on messages in this chat"
+            label="Apply global moderation rules"
+            description="Evaluate global moderation rules in this group (chat-specific rules activate automatically when assigned)"
           />
         </div>
       </form>

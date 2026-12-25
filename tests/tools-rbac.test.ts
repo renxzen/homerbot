@@ -82,8 +82,31 @@ describe('executeTool RBAC', () => {
       canModerateChat: false,
     });
 
+    // Regular members CAN save chat-scoped memories (omitted or explicit 'chat')
+    const memberSavedOmitted = await callTool(
+      'save_memory',
+      { content: 'Alice Example likes herbal tea' },
+      memberCtx,
+      stores,
+    );
+    expect(memberSavedOmitted.ok).toBe(true);
+    expect((memberSavedOmitted.memory as { scope: string }).scope).toBe(CHAT_A);
+
+    const memberSavedChat = await callTool(
+      'save_memory',
+      { content: 'Team lunch is Thursday', scope: 'chat' },
+      memberCtx,
+      stores,
+    );
+    expect(memberSavedChat.ok).toBe(true);
+    expect((memberSavedChat.memory as { scope: string }).scope).toBe(CHAT_A);
+
+    // Denied: saving global memories
+    expect(
+      (await callTool('save_memory', { content: 'hacked', scope: 'global' }, memberCtx, stores)).error,
+    ).toMatch(/Permission denied: only global admins/i);
+
     // Denied mutating tools
-    expect((await callTool('save_memory', { content: 'hacked' }, memberCtx, stores)).error).toMatch(/Permission denied/i);
     expect((await callTool('delete_memory', { id: mem.id }, memberCtx, stores)).error).toMatch(/Permission denied/i);
     expect(
       (await callTool('create_reminder', { message: 'nope', iso_datetime: '2026-12-12T09:00' }, memberCtx, stores))
@@ -266,7 +289,6 @@ describe('executeTool RBAC', () => {
       confirmTimeoutMinutes: null,
       adminNumbers: [],
       allowedReplyNumbers: null,
-      memoryWriterNumbers: [],
       trustWaGroupAdmins: false,
       systemPromptOverride: null,
       useGlobalMemories: true,
@@ -306,8 +328,13 @@ describe('executeTool RBAC', () => {
       ...overrides,
     });
 
-    // Regular member cannot list memories and cannot see global memories in search
+    // Regular member cannot list memories or delete, and cannot see global memories in search
     expect(await handlePrefixCommand(makeCmdCtx('!mem list'))).toMatch(/Permission denied/i);
+    expect(await handlePrefixCommand(makeCmdCtx('!mem del 1'))).toMatch(/Permission denied/i);
+    // Regular member CAN add chat-scoped memories via !mem add
+    const memberAdd = await handlePrefixCommand(makeCmdCtx('!mem add Alice Example prefers decaf'));
+    expect(memberAdd).toMatch(/Saved memory/i);
+    expect(memberAdd).not.toMatch(/global/i);
     const memberSearch = await handlePrefixCommand(makeCmdCtx('!mem search secret'));
     expect(memberSearch).toContain('Group secret schedule');
     expect(memberSearch).not.toContain('Global secret password');

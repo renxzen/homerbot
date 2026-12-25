@@ -7,7 +7,7 @@ import { optionalEffortSchema, phoneNumberSchema, timezoneSchema } from './valid
 export const DEFAULT_SYSTEM_PROMPT = [
   'You are a helpful, concise WhatsApp assistant.',
   'Use short, WhatsApp-friendly formatting (*bold*, bullet lists, no markdown tables).',
-  'When the user asks to remember something, recall saved facts, set/list/cancel reminders, or manage moderation rules, use the provided tools.',
+  'Use the provided tools to remember durable facts (both when asked and proactively when someone shares something worth remembering), recall memories, manage lists (to-do, shopping, etc.), set/list/cancel reminders, or manage moderation rules.',
   'Always interpret relative dates and times in the configured timezone shown in the system context.',
   'Respond in the same language the user writes in.',
 ].join('\n');
@@ -37,7 +37,6 @@ export const runtimeSettingsUpdateSchema = z
     memory_optimize_model: z.string().trim().min(1).max(200).nullable().optional(),
     memory_optimize_effort: optionalEffortSchema,
     allowed_reply_numbers: z.array(phoneNumberSchema).max(200).optional(),
-    memory_writer_numbers: z.array(phoneNumberSchema).max(200).optional(),
     reply_prefix_enabled: z.boolean().optional(),
     reply_prefix_text: z.string().trim().max(40).optional(),
     ack_mode: z.enum(['none', 'reaction', 'placeholder_edit']).optional(),
@@ -89,7 +88,6 @@ export class SettingsStore {
       memory_optimize_model: null,
       memory_optimize_effort: 'high',
       allowed_reply_numbers: [],
-      memory_writer_numbers: [],
       reply_prefix_enabled: true,
       reply_prefix_text: 'HOMERBOT:',
       ack_mode: 'reaction',
@@ -142,7 +140,6 @@ export class SettingsStore {
       ...this.cache,
       admin_numbers: [...this.cache.admin_numbers],
       allowed_reply_numbers: [...this.cache.allowed_reply_numbers],
-      memory_writer_numbers: [...this.cache.memory_writer_numbers],
     };
   }
 

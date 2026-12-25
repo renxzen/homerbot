@@ -14,7 +14,6 @@ interface ChatRow {
   confirm_timeout_minutes: number | null;
   admin_numbers_json: string;
   allowed_reply_numbers_json: string | null;
-  memory_writer_numbers_json: string;
   trust_wa_group_admins: number;
   system_prompt_override: string | null;
   use_global_memories: number;
@@ -41,7 +40,6 @@ function parsePhoneListJson(raw: string | null | undefined): string[] | null {
 function mapRow(row: ChatRow): ChatRecord {
   const adminNumbers = parsePhoneListJson(row.admin_numbers_json) ?? [];
   const allowedReplyNumbers = parsePhoneListJson(row.allowed_reply_numbers_json);
-  const memoryWriterNumbers = parsePhoneListJson(row.memory_writer_numbers_json) ?? [];
 
   return {
     jid: row.jid,
@@ -54,7 +52,6 @@ function mapRow(row: ChatRow): ChatRecord {
     confirmTimeoutMinutes: row.confirm_timeout_minutes,
     adminNumbers,
     allowedReplyNumbers,
-    memoryWriterNumbers,
     trustWaGroupAdmins: Boolean(row.trust_wa_group_admins),
     systemPromptOverride: row.system_prompt_override,
     useGlobalMemories: Boolean(row.use_global_memories),
@@ -76,7 +73,6 @@ export const chatUpdateSchema = z
     confirmTimeoutMinutes: z.number().int().min(1).max(1440).nullable().optional(),
     adminNumbers: z.array(phoneNumberSchema).max(50).optional(),
     allowedReplyNumbers: z.array(phoneNumberSchema).max(200).nullable().optional(),
-    memoryWriterNumbers: z.array(phoneNumberSchema).max(200).optional(),
     trustWaGroupAdmins: z.boolean().optional(),
     systemPromptOverride: z.string().max(4000).nullable().optional(),
     useGlobalMemories: z.boolean().optional(),
@@ -214,10 +210,6 @@ export class ChatsStore {
         validated.allowedReplyNumbers !== undefined
           ? validated.allowedReplyNumbers
           : existing.allowedReplyNumbers,
-      memoryWriterNumbers:
-        validated.memoryWriterNumbers !== undefined
-          ? validated.memoryWriterNumbers
-          : existing.memoryWriterNumbers,
       trustWaGroupAdmins:
         validated.trustWaGroupAdmins !== undefined
           ? validated.trustWaGroupAdmins
@@ -238,7 +230,7 @@ export class ChatsStore {
         `UPDATE chats SET
           name = ?, respond_mode = ?, moderate_enabled = ?, moderation_mode = ?,
           delete_warning_text = ?, confirm_timeout_minutes = ?, admin_numbers_json = ?,
-          allowed_reply_numbers_json = ?, memory_writer_numbers_json = ?,
+          allowed_reply_numbers_json = ?,
           trust_wa_group_admins = ?, system_prompt_override = ?, use_global_memories = ?,
           updated_at_ms = ?
          WHERE jid = ?`,
@@ -254,7 +246,6 @@ export class ChatsStore {
         next.allowedReplyNumbers !== null
           ? JSON.stringify([...new Set(next.allowedReplyNumbers)])
           : null,
-        JSON.stringify([...new Set(next.memoryWriterNumbers)]),
         next.trustWaGroupAdmins ? 1 : 0,
         next.systemPromptOverride,
         next.useGlobalMemories ? 1 : 0,
@@ -278,7 +269,14 @@ export class ChatsStore {
   countEnabled(): number {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS count FROM chats WHERE respond_mode != 'disabled' OR moderate_enabled = 1`,
+        `SELECT COUNT(*) AS count FROM chats
+         WHERE respond_mode != 'disabled'
+            OR moderate_enabled = 1
+            OR EXISTS (
+              SELECT 1 FROM moderation_rule_chats rc
+              JOIN moderation_rules r ON r.id = rc.rule_id
+              WHERE rc.chat_jid = chats.jid AND r.enabled = 1 AND r.is_global = 0
+            )`,
       )
       .get() as { count: number };
     return row.count;

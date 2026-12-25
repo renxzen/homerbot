@@ -3,13 +3,13 @@ import type { WAMessage } from '@whiskeysockets/baileys';
 import { openDatabase } from '../src/db/index.js';
 import { loadConfig } from '../src/config.js';
 import { createLogger } from '../src/logger.js';
-import { SettingsStore } from '../src/features/settings.js';
-import { ChatsStore } from '../src/features/chats.js';
+import { SettingsStore, runtimeSettingsUpdateSchema } from '../src/features/settings.js';
+import { ChatsStore, chatUpdateSchema } from '../src/features/chats.js';
 import { MemoryStore } from '../src/features/memory.js';
 import { ReminderStore } from '../src/features/reminders.js';
 import { ModerationStore } from '../src/features/moderation.js';
 import { ActivityStore } from '../src/features/activity.js';
-import { canWriteChatMemory, isAllowedToReply } from '../src/wa/permissions.js';
+import { isAllowedToReply } from '../src/wa/permissions.js';
 import { formatBotReply } from '../src/wa/client.js';
 import { executeTool } from '../src/llm/tools.js';
 import { MessageRouter } from '../src/bot/router.js';
@@ -23,7 +23,7 @@ function makeGroupMsg(chatJid: string, senderJid: string, id: string, text: stri
   } as WAMessage;
 }
 
-describe('Reply whitelist, memory writers whitelist, and HOMERBOT prefix', () => {
+describe('Reply whitelist, open chat-memory saving, and HOMERBOT prefix', () => {
   it('formatBotReply prepends prefix when enabled and avoids double-prefixing', () => {
     expect(
       formatBotReply('Hello!', { reply_prefix_enabled: true, reply_prefix_text: 'HOMERBOT:' }),
@@ -44,7 +44,6 @@ describe('Reply whitelist, memory writers whitelist, and HOMERBOT prefix', () =>
     const cfg = loadConfig({ DATA_DIR: '/tmp/homerbot-v5-test' });
     const s = new SettingsStore(db, cfg).get();
     expect(s.allowed_reply_numbers).toEqual([]);
-    expect(s.memory_writer_numbers).toEqual([]);
     expect(s.reply_prefix_enabled).toBe(true);
     expect(s.reply_prefix_text).toBe('HOMERBOT:');
     db.close();
@@ -121,50 +120,31 @@ describe('Reply whitelist, memory writers whitelist, and HOMERBOT prefix', () =>
     db.close();
   });
 
-  it('canWriteChatMemory lets whitelisted memory writers save chat memories only', async () => {
+  it('rejects removed memory_writer_numbers / memoryWriterNumbers fields in strict schemas', () => {
+    const settingsRes = runtimeSettingsUpdateSchema.safeParse({
+      memory_writer_numbers: ['51944444444'],
+    });
+    expect(settingsRes.success).toBe(false);
+
+    const chatRes = chatUpdateSchema.safeParse({
+      memoryWriterNumbers: ['51944444444'],
+    });
+    expect(chatRes.success).toBe(false);
+  });
+
+  it('allows any interacting member to save chat-scoped memories while keeping global and delete restricted', async () => {
     const db = openDatabase(':memory:');
-    const chats = new ChatsStore(db);
     const memories = new MemoryStore(db);
     const reminders = new ReminderStore(db);
     const moderation = new ModerationStore(db);
-    const chat = chats.update(
-      chats.create({ jid: '200@g.us', name: 'Home', chatType: 'group' }).jid,
-      { memoryWriterNumbers: ['51944444444'] },
-    )!;
-
-    expect(
-      canWriteChatMemory({
-        globalAdminNumbers: [],
-        globalMemoryWriterNumbers: [],
-        chat,
-        senderJid: '51944444444@s.whatsapp.net',
-      }),
-    ).toBe(true);
-    expect(
-      canWriteChatMemory({
-        globalAdminNumbers: [],
-        globalMemoryWriterNumbers: ['51955555555'],
-        chat,
-        senderJid: '51955555555@s.whatsapp.net',
-      }),
-    ).toBe(true);
-    expect(
-      canWriteChatMemory({
-        globalAdminNumbers: [],
-        globalMemoryWriterNumbers: [],
-        chat,
-        senderJid: '51988888888@s.whatsapp.net',
-      }),
-    ).toBe(false);
 
     const ctx = {
-      chatJid: '200@g.us',
-      senderJid: '51944444444@s.whatsapp.net',
-      senderName: 'Friend',
+      chatJid: '120363000000000200@g.us',
+      senderJid: '51900000044@s.whatsapp.net',
+      senderName: 'Alice Example',
       timezone: 'America/Lima',
       isGlobalAdmin: false,
       canManageChatData: false,
-      canWriteChatMemory: true,
       canModerateChat: false,
       useGlobalMemories: true,
     };
@@ -178,7 +158,7 @@ describe('Reply whitelist, memory writers whitelist, and HOMERBOT prefix', () =>
       ),
     ) as { ok?: boolean; memory?: { scope: string } };
     expect(okChat.ok).toBe(true);
-    expect(okChat.memory?.scope).toBe('200@g.us');
+    expect(okChat.memory?.scope).toBe('120363000000000200@g.us');
 
     const deniedGlobal = JSON.parse(
       await executeTool(

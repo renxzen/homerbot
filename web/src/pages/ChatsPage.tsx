@@ -13,19 +13,20 @@ import {
 } from 'lucide-react';
 import { api, getErrorMessage, type ChatUpdateInput } from '../lib/api';
 import { formatRelativeTime, shortJid } from '../lib/format';
-import type { ChatRecord, ChatType, RespondMode } from '../types';
+import type { ChatRecord, ChatType, ModerationRuleRecord, RespondMode } from '../types';
 import { ChatTypeBadge } from '../components/Badges';
-import { Toggle } from '../components/Toggle';
 import { ConfirmDialog } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { useToast } from '../components/Toast';
 import { AddChatModal } from './chats/AddChatModal';
 import { InviteLinkModal } from './chats/InviteLinkModal';
-import { ConfigureChatModal } from './chats/ConfigureChatModal';
+import { ConfigureChatModal, type ConfigureChatTab } from './chats/ConfigureChatModal';
+import { getRuleChatJids } from './moderation/ModerationRuleModal';
 
 export function ChatsPage() {
   const toast = useToast();
   const [chats, setChats] = useState<ChatRecord[]>([]);
+  const [rules, setRules] = useState<ModerationRuleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | ChatType>('all');
@@ -34,14 +35,28 @@ export function ChatsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [editingChat, setEditingChat] = useState<ChatRecord | null>(null);
+  const [editingInitialTab, setEditingInitialTab] = useState<ConfigureChatTab>('general');
   const [deleteTarget, setDeleteTarget] = useState<ChatRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const loadRules = useCallback(async () => {
+    try {
+      const res = await api.getModerationRules();
+      setRules(res.rules);
+    } catch {
+      // Non-fatal: chat list still renders
+    }
+  }, []);
 
   const loadChats = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getChats();
-      setChats(res.chats);
+      const [chatsRes, rulesRes] = await Promise.all([
+        api.getChats(),
+        api.getModerationRules().catch(() => ({ rules: [] as ModerationRuleRecord[] })),
+      ]);
+      setChats(chatsRes.chats);
+      setRules(rulesRes.rules);
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to load chats'));
     } finally {
@@ -53,17 +68,46 @@ export function ChatsPage() {
     void loadChats();
   }, [loadChats]);
 
+  const { assignedRuleCountByChat, enabledGlobalRulesCount } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let globalEnabled = 0;
+    for (const rule of rules) {
+      if (!rule.enabled) continue;
+      if (rule.isGlobal) {
+        globalEnabled += 1;
+        continue;
+      }
+      for (const jid of getRuleChatJids(rule)) {
+        counts.set(jid, (counts.get(jid) ?? 0) + 1);
+      }
+    }
+    return { assignedRuleCountByChat: counts, enabledGlobalRulesCount: globalEnabled };
+  }, [rules]);
+
+  const openConfigure = (chat: ChatRecord, initialTab: ConfigureChatTab = 'general') => {
+    setEditingInitialTab(initialTab);
+    setEditingChat(chat);
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return chats.filter((chat) => {
       if (typeFilter !== 'all' && chat.chatType !== typeFilter) return false;
-      if (enabledOnly && chat.respondMode === 'disabled' && !chat.moderateEnabled) return false;
+      const assignedCount = assignedRuleCountByChat.get(chat.jid) ?? 0;
+      if (
+        enabledOnly &&
+        chat.respondMode === 'disabled' &&
+        !chat.moderateEnabled &&
+        assignedCount === 0
+      ) {
+        return false;
+      }
       if (q) {
         return chat.name.toLowerCase().includes(q) || chat.jid.toLowerCase().includes(q);
       }
       return true;
     });
-  }, [chats, search, typeFilter, enabledOnly]);
+  }, [chats, search, typeFilter, enabledOnly, assignedRuleCountByChat]);
 
   const patchChatOptimistic = async (
     chat: ChatRecord,
@@ -275,20 +319,39 @@ export function ChatsPage() {
                     </td>
 
                     <td className="px-4 py-3.5 text-center">
-                      <div className="flex justify-center">
-                        <Toggle
-                          size="sm"
-                          checked={chat.moderateEnabled}
-                          onChange={(val) =>
-                            void patchChatOptimistic(
-                              chat,
-                              { moderateEnabled: val },
-                              `Moderation ${val ? 'enabled' : 'disabled'} for ${chat.name || shortJid(chat.jid)}`,
-                              'Failed to toggle moderation'
-                            )
-                          }
-                        />
-                      </div>
+                      {(() => {
+                        const assignedCount = assignedRuleCountByChat.get(chat.jid) ?? 0;
+                        const globalActive = chat.moderateEnabled;
+                        let label = 'Off';
+                        let active = false;
+                        if (globalActive && assignedCount > 0) {
+                          label = `Global + ${assignedCount}`;
+                          active = true;
+                        } else if (assignedCount > 0) {
+                          label = `${assignedCount} ${assignedCount === 1 ? 'rule' : 'rules'}`;
+                          active = true;
+                        } else if (globalActive) {
+                          label =
+                            enabledGlobalRulesCount > 0
+                              ? `Global (${enabledGlobalRulesCount})`
+                              : 'Global';
+                          active = true;
+                        }
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => openConfigure(chat, 'moderation')}
+                            title="Manage moderation rules for this chat"
+                            className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset transition ${
+                              active
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100'
+                                : 'bg-slate-100 text-slate-500 ring-slate-200 hover:bg-slate-200/70 hover:text-slate-700'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })()}
                     </td>
 
                     <td className="hidden px-4 py-3.5 md:table-cell">
@@ -312,7 +375,7 @@ export function ChatsPage() {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setEditingChat(chat)}
+                          onClick={() => openConfigure(chat, 'general')}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
                         >
                           <Settings2 className="h-3.5 w-3.5" />
@@ -347,10 +410,12 @@ export function ChatsPage() {
 
       <ConfigureChatModal
         chat={editingChat}
+        initialTab={editingInitialTab}
         onClose={() => setEditingChat(null)}
         onSaved={(updated) =>
           setChats((list) => list.map((c) => (c.jid === updated.jid ? updated : c)))
         }
+        onRulesChanged={() => void loadRules()}
       />
 
       <ConfirmDialog

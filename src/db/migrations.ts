@@ -487,6 +487,54 @@ const migrations: Migration[] = [
       ).run('location_ttl_days', JSON.stringify(5), Date.now());
     },
   },
+  {
+    version: 14,
+    name: 'moderation_rule_is_global',
+    up(db) {
+      db.exec(`
+        ALTER TABLE moderation_rules
+          ADD COLUMN is_global INTEGER NOT NULL DEFAULT 0;
+        UPDATE moderation_rules
+          SET is_global = 1
+          WHERE NOT EXISTS (
+            SELECT 1 FROM moderation_rule_chats rc WHERE rc.rule_id = moderation_rules.id
+          );
+      `);
+    },
+  },
+  {
+    version: 15,
+    name: 'lists_and_list_items',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          scope TEXT NOT NULL,
+          name TEXT NOT NULL,
+          normalized_name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          created_by TEXT NOT NULL,
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          UNIQUE(scope, normalized_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_lists_scope ON lists(scope);
+
+        CREATE TABLE IF NOT EXISTS list_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_id INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          done INTEGER NOT NULL DEFAULT 0,
+          created_by TEXT NOT NULL,
+          created_by_name TEXT NOT NULL DEFAULT '',
+          created_at_ms INTEGER NOT NULL,
+          completed_at_ms INTEGER,
+          FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_list_items_list ON list_items(list_id, done, id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Db): void {

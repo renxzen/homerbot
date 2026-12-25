@@ -9,6 +9,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { ChatPage } from './pages/ChatPage';
 import { ChatsPage } from './pages/ChatsPage';
 import { MemoriesPage } from './pages/MemoriesPage';
+import { ListsPage } from './pages/ListsPage';
 import { RemindersPage } from './pages/RemindersPage';
 import { ModerationPage } from './pages/ModerationPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -18,6 +19,7 @@ const VALID_PATHS: RoutePath[] = [
   '/chat',
   '/chats',
   '/memories',
+  '/lists',
   '/reminders',
   '/moderation',
   '/settings',
@@ -132,6 +134,9 @@ function AppShell() {
       break;
     case '/memories':
       page = <MemoriesPage defaultTimezone={timezone} />;
+      break;
+    case '/lists':
+      page = <ListsPage defaultTimezone={timezone} />;
       break;
     case '/reminders':
       page = <RemindersPage defaultTimezone={timezone} />;

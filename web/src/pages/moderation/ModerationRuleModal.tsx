@@ -58,7 +58,7 @@ function createInitialDraft(rule: ModerationRuleRecord | null): RuleDraft {
   }
   const jids = getRuleChatJids(rule);
   return {
-    scopeMode: jids.length > 0 ? 'chats' : 'global',
+    scopeMode: rule.isGlobal ? 'global' : 'chats',
     chatJids: jids,
     pattern: rule.pattern,
     matchType: rule.matchType ?? (rule.isRegex ? 'regex' : 'contains'),
@@ -117,7 +117,7 @@ export function ModerationRuleModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (draft.scopeMode === 'chats' && draft.chatJids.length === 0) {
+    if (!editingRule && draft.scopeMode === 'chats' && draft.chatJids.length === 0) {
       toast.error('Select at least one chat, or switch scope to Global.');
       return;
     }
@@ -145,6 +145,7 @@ export function ModerationRuleModal({
     setSaving(true);
     const scopedChatJids = draft.scopeMode === 'global' ? [] : draft.chatJids;
     const payload = {
+      isGlobal: draft.scopeMode === 'global',
       chatJid: scopedChatJids.length === 1 ? scopedChatJids[0]! : null,
       chatJids: scopedChatJids,
       pattern: draft.pattern.trim(),
@@ -228,7 +229,7 @@ export function ModerationRuleModal({
               }`}
             >
               <Globe className="h-3.5 w-3.5" />
-              Global (all moderated chats)
+              Global (groups with global rules enabled)
             </button>
             <button
               type="button"
@@ -289,6 +290,15 @@ export function ModerationRuleModal({
                   })}
                 </div>
               )}
+              <p className="mt-2 px-1 text-[11px] text-slate-500">
+                Adding a group chat here automatically enables this rule for that group — no
+                separate chat toggle needed.
+                {draft.chatJids.length === 0 && (
+                  <span className="mt-0.5 block font-medium text-amber-700">
+                    No chats selected yet — this rule will stay inactive until assigned to a chat.
+                  </span>
+                )}
+              </p>
             </div>
           )}
         </div>

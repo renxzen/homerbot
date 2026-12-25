@@ -17,6 +17,7 @@ const MAX_MATCH_INPUT_LENGTH = 10_000;
 interface RuleRow {
   id: number;
   chat_jid: string | null;
+  is_global: number;
   pattern: string;
   is_regex: number;
   match_type: RuleMatchType;
@@ -85,10 +86,12 @@ function normalizeChatJids(input: { chatJids?: string[]; chatJid?: string | null
 function mapRuleRow(row: RuleRow, chatJids: string[]): ModerationRuleRecord {
   const matchType: RuleMatchType =
     row.match_type ?? (row.is_regex ? 'regex' : 'contains');
+  const isGlobal = Boolean(row.is_global);
   return {
     id: row.id,
-    chatJid: chatJids.length === 1 ? chatJids[0]! : null,
-    chatJids,
+    chatJid: !isGlobal && chatJids.length === 1 ? chatJids[0]! : null,
+    chatJids: isGlobal ? [] : chatJids,
+    isGlobal,
     pattern: row.pattern,
     isRegex: matchType === 'regex',
     matchType,
@@ -175,6 +178,7 @@ export const ruleCreateSchema = z
   .object({
     chatJid: z.string().trim().min(1).max(120).nullable().optional().default(null),
     chatJids: z.array(z.string().trim().min(1).max(120)).max(200).optional(),
+    isGlobal: z.boolean().optional(),
     pattern: z.string().trim().min(1).max(MAX_PATTERN_LENGTH),
     isRegex: z.boolean().optional(),
     matchType: z.enum(['contains', 'regex', 'system1']).optional(),
@@ -210,6 +214,7 @@ export const ruleUpdateSchema = z
   .object({
     chatJid: z.string().trim().min(1).max(120).nullable().optional(),
     chatJids: z.array(z.string().trim().min(1).max(120)).max(200).optional(),
+    isGlobal: z.boolean().optional(),
     pattern: z.string().trim().min(1).max(MAX_PATTERN_LENGTH).optional(),
     isRegex: z.boolean().optional(),
     matchType: z.enum(['contains', 'regex', 'system1']).optional(),
@@ -342,20 +347,24 @@ export class ModerationStore {
     const isRegex = matchType === 'regex';
     const evalEnabled = matchType === 'system1' ? true : Boolean(parsed.evalEnabled);
     const evalPrompt = parsed.evalPrompt?.trim() || null;
-    const chatJids = normalizeChatJids({ chatJids: parsed.chatJids, chatJid: parsed.chatJid });
-    const legacyChatJid = chatJids.length === 1 ? chatJids[0]! : null;
+    const rawChatJids = normalizeChatJids({ chatJids: parsed.chatJids, chatJid: parsed.chatJid });
+    const isGlobal =
+      parsed.isGlobal !== undefined ? parsed.isGlobal : rawChatJids.length === 0;
+    const chatJids = isGlobal ? [] : rawChatJids;
+    const legacyChatJid = !isGlobal && chatJids.length === 1 ? chatJids[0]! : null;
     const now = Date.now();
 
     const ruleId = this.db.transaction(() => {
       const info = this.db
         .prepare(
           `INSERT INTO moderation_rules (
-            chat_jid, pattern, is_regex, match_type, eval_enabled, eval_prompt,
+            chat_jid, is_global, pattern, is_regex, match_type, eval_enabled, eval_prompt,
             inspect_images, mode, notify_text, skip_admins, enabled, created_by, created_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           legacyChatJid,
+          isGlobal ? 1 : 0,
           parsed.pattern,
           isRegex ? 1 : 0,
           matchType,
@@ -424,11 +433,22 @@ export class ModerationStore {
       throw new z.ZodError([{ code: z.ZodIssueCode.custom, ...issue }]);
     }
 
-    const scopeChanged = validated.chatJids !== undefined || validated.chatJid !== undefined;
-    const nextChatJids = scopeChanged
-      ? normalizeChatJids({ chatJids: validated.chatJids, chatJid: validated.chatJid })
-      : existing.chatJids;
-    const nextChatJid = nextChatJids.length === 1 ? nextChatJids[0]! : null;
+    const scopeChanged =
+      validated.isGlobal !== undefined ||
+      validated.chatJids !== undefined ||
+      validated.chatJid !== undefined;
+    const rawNextChatJids =
+      validated.chatJids !== undefined || validated.chatJid !== undefined
+        ? normalizeChatJids({ chatJids: validated.chatJids, chatJid: validated.chatJid })
+        : existing.chatJids;
+    const nextIsGlobal =
+      validated.isGlobal !== undefined
+        ? validated.isGlobal
+        : rawNextChatJids.length > 0
+          ? false
+          : existing.isGlobal;
+    const nextChatJids = nextIsGlobal ? [] : rawNextChatJids;
+    const nextChatJid = !nextIsGlobal && nextChatJids.length === 1 ? nextChatJids[0]! : null;
     const nextMode = validated.mode ?? existing.mode;
     const nextNotifyText =
       validated.notifyText !== undefined ? validated.notifyText : existing.notifyText;
@@ -439,13 +459,14 @@ export class ModerationStore {
       this.db
         .prepare(
           `UPDATE moderation_rules
-           SET chat_jid = ?, pattern = ?, is_regex = ?, match_type = ?,
+           SET chat_jid = ?, is_global = ?, pattern = ?, is_regex = ?, match_type = ?,
                eval_enabled = ?, eval_prompt = ?, inspect_images = ?, mode = ?, notify_text = ?,
                skip_admins = ?, enabled = ?
            WHERE id = ?`,
         )
         .run(
           nextChatJid,
+          nextIsGlobal ? 1 : 0,
           nextPattern,
           nextIsRegex ? 1 : 0,
           nextMatchType,
@@ -466,6 +487,30 @@ export class ModerationStore {
     return this.getRule(id);
   }
 
+  addChatToRule(ruleId: number, chatJid: string): ModerationRuleRecord | null {
+    const existing = this.getRule(ruleId);
+    if (!existing) return null;
+    const trimmed = chatJid.trim();
+    if (!trimmed || existing.isGlobal) return existing;
+    if (existing.chatJids.includes(trimmed)) return existing;
+    return this.updateRule(ruleId, {
+      isGlobal: false,
+      chatJids: [...existing.chatJids, trimmed],
+    });
+  }
+
+  removeChatFromRule(ruleId: number, chatJid: string): ModerationRuleRecord | null {
+    const existing = this.getRule(ruleId);
+    if (!existing) return null;
+    const trimmed = chatJid.trim();
+    if (!trimmed || existing.isGlobal) return existing;
+    const remaining = existing.chatJids.filter((j) => j !== trimmed);
+    return this.updateRule(ruleId, {
+      isGlobal: false,
+      chatJids: remaining,
+    });
+  }
+
   deleteRule(id: number): boolean {
     const info = this.db.prepare('DELETE FROM moderation_rules WHERE id = ?').run(id);
     return info.changes > 0;
@@ -480,14 +525,12 @@ export class ModerationStore {
     const params: unknown[] = [];
 
     if (options?.chatJid === null) {
-      conditions.push(
-        'NOT EXISTS (SELECT 1 FROM moderation_rule_chats rc WHERE rc.rule_id = r.id)',
-      );
+      conditions.push('r.is_global = 1');
     } else if (typeof options?.chatJid === 'string') {
       if (options.includeGlobal) {
         conditions.push(
           `(EXISTS (SELECT 1 FROM moderation_rule_chats rc WHERE rc.rule_id = r.id AND rc.chat_jid = ?)
-            OR NOT EXISTS (SELECT 1 FROM moderation_rule_chats rc WHERE rc.rule_id = r.id))`,
+            OR r.is_global = 1)`,
         );
         params.push(options.chatJid);
       } else {
@@ -507,7 +550,7 @@ export class ModerationStore {
       .prepare(
         `SELECT r.* FROM moderation_rules r
          ${whereClause}
-         ORDER BY CASE WHEN EXISTS (SELECT 1 FROM moderation_rule_chats rc WHERE rc.rule_id = r.id) THEN 0 ELSE 1 END, r.id ASC`,
+         ORDER BY CASE WHEN r.is_global = 0 THEN 0 ELSE 1 END, r.id ASC`,
       )
       .all(...params) as RuleRow[];
 

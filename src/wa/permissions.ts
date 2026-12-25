@@ -114,31 +114,6 @@ export function isAllowedToReply(
   return matchesNumberList(effectiveList, ctx.senderJid, ctx.senderAltJid);
 }
 
-/**
- * Check whether the sender is allowed to add chat-scoped memories.
- * Allowed for admins (global & per-group) plus global/per-chat memory writer whitelists.
- * Global memories remain strictly restricted to global bot admins.
- */
-export function canWriteChatMemory(
-  ctx: PermissionContext & { globalMemoryWriterNumbers?: string[] },
-): boolean {
-  if (canManageChatData(ctx)) return true;
-  if (
-    ctx.globalMemoryWriterNumbers &&
-    matchesNumberList(ctx.globalMemoryWriterNumbers, ctx.senderJid, ctx.senderAltJid)
-  ) {
-    return true;
-  }
-  if (
-    ctx.chat &&
-    ctx.chat.memoryWriterNumbers.length > 0 &&
-    matchesNumberList(ctx.chat.memoryWriterNumbers, ctx.senderJid, ctx.senderAltJid)
-  ) {
-    return true;
-  }
-  return false;
-}
-
 export async function isExemptFromModeration(
   ctx: PermissionContext,
   lookup?: GroupAdminLookup,

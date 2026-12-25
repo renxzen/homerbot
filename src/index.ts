@@ -10,6 +10,7 @@ import { ConversationStore } from './features/conversations.js';
 import { MemoryStore } from './features/memory.js';
 import { ReminderStore } from './features/reminders.js';
 import { ModerationStore } from './features/moderation.js';
+import { ListsStore } from './features/lists.js';
 import { createWebSearchService } from './features/web-search.js';
 import { MemberLocationStore } from './features/locations.js';
 import { createPlacesService } from './features/places.js';
@@ -44,6 +45,7 @@ async function main() {
   const memories = new MemoryStore(db);
   const reminders = new ReminderStore(db);
   const moderation = new ModerationStore(db);
+  const lists = new ListsStore(db);
   const auth = new AuthService(db);
   const rateLimiter = new LoginRateLimiter();
 
@@ -85,7 +87,7 @@ async function main() {
   const agent = new BotAgent(
     openrouter,
     conversations,
-    { memories, reminders, moderation, webSearch, locations, places },
+    { memories, reminders, moderation, lists, webSearch, locations, places },
     logger,
     modelProfiles,
   );
@@ -97,6 +99,7 @@ async function main() {
     memories,
     reminders,
     moderation,
+    lists,
     activity,
     agent,
     openrouter,
@@ -125,6 +128,7 @@ async function main() {
     memories,
     reminders,
     moderation,
+    lists,
     activity,
     conversations,
     agent,

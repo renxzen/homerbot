@@ -32,7 +32,6 @@ function makeDummyChat(): ChatRecord {
     confirmTimeoutMinutes: null,
     adminNumbers: [],
     allowedReplyNumbers: null,
-    memoryWriterNumbers: [],
     trustWaGroupAdmins: true,
     systemPromptOverride: null,
     useGlobalMemories: true,

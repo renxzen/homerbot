@@ -6,6 +6,7 @@ import {
   type ReminderStore,
 } from '../features/reminders.js';
 import type { ModerationStore } from '../features/moderation.js';
+import type { ListsStore } from '../features/lists.js';
 import type { WebSearchService } from '../features/web-search.js';
 import {
   extractLidJid,
@@ -34,7 +35,6 @@ export interface ToolExecutionContext {
   timezone: string;
   isGlobalAdmin: boolean;
   canManageChatData: boolean;
-  canWriteChatMemory?: boolean;
   canModerateChat: boolean;
   useGlobalMemories: boolean;
   webSearchMaxResults?: number;
@@ -44,6 +44,7 @@ export interface ToolStores {
   memories: MemoryStore;
   reminders: ReminderStore;
   moderation: ModerationStore;
+  lists?: ListsStore;
   webSearch?: WebSearchService;
   locations?: MemberLocationStore;
   places?: PlacesService;
@@ -70,7 +71,8 @@ export const BOT_TOOLS: FunctionToolDefinition[] = [
     type: 'function',
     function: {
       name: 'save_memory',
-      description: 'Save a fact, note, or preference into persistent memory. Requires admin or memory-writer permission.',
+      description:
+        'Save a durable fact, note, or preference into persistent memory. Any interacting member can save chat-scoped memories (including proactively when they share a useful fact); global scope requires a global admin.',
       parameters: {
         type: 'object',
         properties: {
@@ -317,6 +319,158 @@ export const BOT_TOOLS: FunctionToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'list_lists',
+      description:
+        'List named checklists (e.g. shopping, to-do, to-buy) with open/done item counts. Chat lists are visible to everyone in the chat; global lists are only visible to global admins.',
+      parameters: {
+        type: 'object',
+        properties: {
+          scope: {
+            type: 'string',
+            enum: ['chat', 'global', 'all'],
+            description: 'Which scope to list. Non-global admins can only see chat-scoped lists.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_list',
+      description: 'Get a named checklist and its items by list_id or name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          list_id: { type: 'integer', description: 'Numeric list ID.' },
+          name: { type: 'string', description: 'List name (case-insensitive).' },
+          scope: {
+            type: 'string',
+            enum: ['chat', 'global'],
+            description: 'Optional scope disambiguation (global admins only for global).',
+          },
+          include_done: {
+            type: 'boolean',
+            description: 'Include completed items (default true).',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_list',
+      description:
+        'Create a new named checklist with optional initial items. Anyone in the chat can create chat-scoped lists; global lists require a global admin.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'List name (e.g. "Groceries", "Weekend To-Do").' },
+          description: { type: 'string', description: 'Optional short description.' },
+          scope: {
+            type: 'string',
+            enum: ['chat', 'global'],
+            description: 'Store for this chat ("chat") or globally ("global", global admins only).',
+          },
+          items: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional initial items to add.',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'add_list_items',
+      description:
+        'Add one or more items to an existing checklist (or create it if create_if_missing is true).',
+      parameters: {
+        type: 'object',
+        properties: {
+          list_id: { type: 'integer', description: 'Numeric list ID.' },
+          name: { type: 'string', description: 'List name (case-insensitive).' },
+          scope: {
+            type: 'string',
+            enum: ['chat', 'global'],
+            description: 'Optional target scope (global admins only for global).',
+          },
+          items: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Items to add to the list.',
+          },
+          create_if_missing: {
+            type: 'boolean',
+            description: 'If true and the named list does not exist, create it automatically.',
+          },
+        },
+        required: ['items'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'toggle_list_item',
+      description:
+        'Mark a checklist item as done or undone by item_id or by (list_id/list_name + item_text).',
+      parameters: {
+        type: 'object',
+        properties: {
+          item_id: { type: 'integer', description: 'Numeric item ID.' },
+          list_id: { type: 'integer', description: 'Numeric list ID (when matching by item_text).' },
+          list_name: { type: 'string', description: 'List name (when matching by item_text).' },
+          item_text: { type: 'string', description: 'Text (or substring) of the item to update.' },
+          done: { type: 'boolean', description: 'true to mark done, false to mark undone.' },
+        },
+        required: ['done'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remove_list_item',
+      description:
+        'Remove a single item from a checklist, or clear all completed items when clear_completed=true.',
+      parameters: {
+        type: 'object',
+        properties: {
+          item_id: { type: 'integer', description: 'Numeric item ID to remove.' },
+          list_id: { type: 'integer', description: 'Numeric list ID.' },
+          list_name: { type: 'string', description: 'List name (case-insensitive).' },
+          item_text: { type: 'string', description: 'Text (or substring) of the item to remove.' },
+          clear_completed: {
+            type: 'boolean',
+            description: 'If true, remove all completed (done) items from the specified list.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_list',
+      description:
+        'Delete an entire checklist and all of its items. Admin only (chat admin for chat lists, global admin for global lists).',
+      parameters: {
+        type: 'object',
+        properties: {
+          list_id: { type: 'integer', description: 'Numeric list ID.' },
+          name: { type: 'string', description: 'List name (case-insensitive).' },
+        },
+      },
+    },
+  },
 ];
 
 function parseDueAtMs(args: Record<string, unknown>, timezone: string): number {
@@ -373,9 +527,14 @@ export function checkDeleteModerationRulePermission(
   chatJids: string[],
   chatJid: string,
   isGlobalAdmin: boolean,
+  isGlobal?: boolean,
 ): string | null {
-  if (chatJids.length === 0 && !isGlobalAdmin) {
+  const treatAsGlobal = isGlobal === true || (isGlobal === undefined && chatJids.length === 0);
+  if (treatAsGlobal && !isGlobalAdmin) {
     return 'Permission denied: only global admins can remove global rules.';
+  }
+  if (!treatAsGlobal && chatJids.length === 0 && !isGlobalAdmin) {
+    return 'Permission denied: only global admins can remove unassigned rules.';
   }
   if (chatJids.length > 1 && !isGlobalAdmin) {
     return 'Permission denied: rule is shared across multiple chats (global admin required).';
@@ -384,6 +543,64 @@ export function checkDeleteModerationRulePermission(
     return 'Permission denied: rule belongs to another chat.';
   }
   return null;
+}
+
+function checkListScopeAccess(
+  listScope: string,
+  chatJid: string,
+  isGlobalAdmin: boolean,
+): string | null {
+  if (listScope === 'global' && !isGlobalAdmin) {
+    return 'Permission denied: only global admins can access global lists.';
+  }
+  if (listScope !== 'global' && listScope !== chatJid && !isGlobalAdmin) {
+    return 'Permission denied: list belongs to another chat.';
+  }
+  return null;
+}
+
+function resolveListForTool(
+  args: { list_id?: unknown; name?: unknown; list_name?: unknown; scope?: unknown },
+  ctx: ToolExecutionContext,
+  lists: ListsStore,
+):
+  | { ok: true; list: NonNullable<ReturnType<ListsStore['getList']>> }
+  | { ok: false; notFound?: boolean; error: string } {
+  const rawId = args.list_id !== undefined && args.list_id !== null ? Number(args.list_id) : NaN;
+  if (Number.isInteger(rawId) && rawId > 0) {
+    const found = lists.getList(rawId);
+    if (!found) return { ok: false, notFound: true, error: `List #${rawId} not found.` };
+    const permErr = checkListScopeAccess(found.scope, ctx.chatJid, ctx.isGlobalAdmin);
+    if (permErr) return { ok: false, error: permErr };
+    return { ok: true, list: found };
+  }
+
+  const rawName = String(args.name ?? args.list_name ?? '').trim();
+  if (!rawName) {
+    return { ok: false, error: 'Provide either list_id or list name.' };
+  }
+
+  const requestedScope =
+    args.scope === 'global' || args.scope === 'chat' ? (args.scope as 'global' | 'chat') : null;
+  if (requestedScope === 'global' && !ctx.isGlobalAdmin) {
+    return { ok: false, error: 'Permission denied: only global admins can access global lists.' };
+  }
+
+  const searchScope =
+    requestedScope === 'global'
+      ? 'global'
+      : requestedScope === 'chat'
+        ? ctx.chatJid
+        : ctx.chatJid;
+  const includeGlobal = requestedScope === 'chat' ? false : ctx.isGlobalAdmin;
+
+  const found = lists.findByName(rawName, { scope: searchScope, includeGlobal });
+  if (!found) {
+    return { ok: false, notFound: true, error: `List "${rawName}" not found.` };
+  }
+  const permErr = checkListScopeAccess(found.scope, ctx.chatJid, ctx.isGlobalAdmin);
+  if (permErr) return { ok: false, error: permErr };
+  return { ok: true, list: found };
 }
 
 interface ResolvedMemberRef {
@@ -525,9 +742,6 @@ async function dispatchTool(
 ): Promise<Record<string, unknown>> {
   switch (name) {
     case 'save_memory': {
-      if (!(ctx.canManageChatData || ctx.canWriteChatMemory)) {
-        return { error: 'Permission denied: you are not allowed to save memories.' };
-      }
       const wantGlobal = args.scope === 'global' || ctx.chatJid === 'global';
       if (wantGlobal && !ctx.isGlobalAdmin) {
         return { error: 'Permission denied: only global admins can save global memories.' };
@@ -662,7 +876,8 @@ async function dispatchTool(
         : 'inherit') as RuleMode;
       const notifyText = typeof args.notify_text === 'string' ? args.notify_text : null;
       const rule = stores.moderation.createRule({
-        chatJid: isGlobal || ctx.chatJid === 'global' ? null : ctx.chatJid,
+        isGlobal: isGlobal || ctx.chatJid === 'global',
+        chatJids: isGlobal || ctx.chatJid === 'global' ? [] : [ctx.chatJid],
         pattern,
         isRegex: false,
         mode,
@@ -694,6 +909,7 @@ async function dispatchTool(
         rule.chatJids,
         ctx.chatJid,
         ctx.isGlobalAdmin,
+        rule.isGlobal,
       );
       if (permError) return { error: permError };
       stores.moderation.deleteRule(id);
@@ -862,6 +1078,210 @@ async function dispatchTool(
         copiedTo: targetRef.member.displayName || targetArg,
         ...(ttlDays <= 0 ? { neverExpires: true } : { validForDays: ttlDays }),
       };
+    }
+
+    case 'list_lists': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const requestedScope =
+        args.scope === 'chat' || args.scope === 'global' || args.scope === 'all'
+          ? args.scope
+          : ctx.chatJid === 'global'
+            ? 'global'
+            : 'all';
+      if (requestedScope === 'global' && !ctx.isGlobalAdmin) {
+        return { error: 'Permission denied: only global admins can view global lists.' };
+      }
+
+      const lists =
+        ctx.chatJid === 'global'
+          ? stores.lists.listLists({
+              scope: requestedScope === 'all' ? undefined : 'global',
+              withItems: false,
+            })
+          : stores.lists.listLists({
+              scope: requestedScope === 'global' ? 'global' : ctx.chatJid,
+              includeGlobal: requestedScope === 'all' && ctx.isGlobalAdmin,
+              withItems: false,
+            });
+      return {
+        lists: lists.map(({ items: _items, ...summary }) => summary),
+      };
+    }
+
+    case 'get_list': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const resolved = resolveListForTool(args, ctx, stores.lists);
+      if (!resolved.ok) return { error: resolved.error };
+      const full = stores.lists.getListWithItems(resolved.list.id);
+      if (!full) return { error: `List #${resolved.list.id} not found.` };
+      const includeDone = args.include_done !== false;
+      return {
+        ok: true,
+        list: {
+          ...full,
+          items: includeDone ? full.items : full.items.filter((i) => !i.done),
+        },
+      };
+    }
+
+    case 'create_list': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const wantGlobal = args.scope === 'global' || ctx.chatJid === 'global';
+      if (wantGlobal && !ctx.isGlobalAdmin) {
+        return { error: 'Permission denied: only global admins can create global lists.' };
+      }
+      const name = String(args.name ?? '').trim();
+      if (!name) return { error: 'List name is required.' };
+      const description = typeof args.description === 'string' ? args.description : '';
+      const rawItems = Array.isArray(args.items) ? args.items : [];
+      const items = rawItems.map((i) => String(i ?? '').trim()).filter(Boolean);
+      const list = stores.lists.createList({
+        scope: wantGlobal ? 'global' : ctx.chatJid,
+        name,
+        description,
+        items,
+        createdBy: ctx.senderJid,
+        createdByName: ctx.senderName || '',
+      });
+      return { ok: true, list };
+    }
+
+    case 'add_list_items': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const rawItems = Array.isArray(args.items) ? args.items : [];
+      const items = rawItems.map((i) => String(i ?? '').trim()).filter(Boolean);
+      if (items.length === 0) {
+        return { error: 'Provide at least one item to add.' };
+      }
+      const resolved = resolveListForTool(args, ctx, stores.lists);
+      if (!resolved.ok) {
+        if (resolved.notFound && args.create_if_missing) {
+          const name = String(args.name ?? '').trim();
+          if (!name) return { error: 'List name is required to create a missing list.' };
+          const wantGlobal = args.scope === 'global' || ctx.chatJid === 'global';
+          if (wantGlobal && !ctx.isGlobalAdmin) {
+            return { error: 'Permission denied: only global admins can create global lists.' };
+          }
+          const created = stores.lists.createList({
+            scope: wantGlobal ? 'global' : ctx.chatJid,
+            name,
+            items,
+            createdBy: ctx.senderJid,
+            createdByName: ctx.senderName || '',
+          });
+          return { ok: true, created: true, list: created, added: created.items };
+        }
+        return { error: resolved.error };
+      }
+      const added = stores.lists.addItems(
+        resolved.list.id,
+        items,
+        ctx.senderJid,
+        ctx.senderName || '',
+      );
+      return {
+        ok: true,
+        list: stores.lists.getList(resolved.list.id),
+        added,
+      };
+    }
+
+    case 'toggle_list_item': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const done = Boolean(args.done);
+      const rawItemId =
+        args.item_id !== undefined && args.item_id !== null ? Number(args.item_id) : NaN;
+      let targetItem =
+        Number.isInteger(rawItemId) && rawItemId > 0 ? stores.lists.getItem(rawItemId) : null;
+
+      if (Number.isInteger(rawItemId) && rawItemId > 0 && !targetItem) {
+        return { error: `List item #${rawItemId} not found.` };
+      }
+
+      if (targetItem) {
+        const parent = stores.lists.getList(targetItem.listId);
+        if (!parent) return { error: `Parent list #${targetItem.listId} not found.` };
+        const permErr = checkListScopeAccess(parent.scope, ctx.chatJid, ctx.isGlobalAdmin);
+        if (permErr) return { error: permErr };
+      } else {
+        const resolved = resolveListForTool(args, ctx, stores.lists);
+        if (!resolved.ok) return { error: resolved.error };
+        const itemText = String(args.item_text ?? '').trim();
+        if (!itemText) return { error: 'Provide item_id or item_text.' };
+        targetItem = stores.lists.findItemInListByText(resolved.list.id, itemText);
+        if (!targetItem) {
+          return { error: `Item matching "${itemText}" not found in "${resolved.list.name}".` };
+        }
+      }
+
+      const updated = stores.lists.updateItem(targetItem.id, { done });
+      return { ok: true, item: updated };
+    }
+
+    case 'remove_list_item': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      if (args.clear_completed) {
+        const resolved = resolveListForTool(args, ctx, stores.lists);
+        if (!resolved.ok) return { error: resolved.error };
+        const cleared = stores.lists.clearCompleted(resolved.list.id);
+        return { ok: true, listId: resolved.list.id, clearedCount: cleared };
+      }
+
+      const rawItemId =
+        args.item_id !== undefined && args.item_id !== null ? Number(args.item_id) : NaN;
+      let targetItem =
+        Number.isInteger(rawItemId) && rawItemId > 0 ? stores.lists.getItem(rawItemId) : null;
+
+      if (Number.isInteger(rawItemId) && rawItemId > 0 && !targetItem) {
+        return { error: `List item #${rawItemId} not found.` };
+      }
+
+      if (targetItem) {
+        const parent = stores.lists.getList(targetItem.listId);
+        if (!parent) return { error: `Parent list #${targetItem.listId} not found.` };
+        const permErr = checkListScopeAccess(parent.scope, ctx.chatJid, ctx.isGlobalAdmin);
+        if (permErr) return { error: permErr };
+      } else {
+        const resolved = resolveListForTool(args, ctx, stores.lists);
+        if (!resolved.ok) return { error: resolved.error };
+        const itemText = String(args.item_text ?? '').trim();
+        if (!itemText) return { error: 'Provide item_id, item_text, or clear_completed=true.' };
+        targetItem = stores.lists.findItemInListByText(resolved.list.id, itemText);
+        if (!targetItem) {
+          return { error: `Item matching "${itemText}" not found in "${resolved.list.name}".` };
+        }
+      }
+
+      stores.lists.deleteItem(targetItem.id);
+      return { ok: true, deletedItemId: targetItem.id, text: targetItem.text };
+    }
+
+    case 'delete_list': {
+      if (!stores.lists) {
+        return { error: 'Lists storage is not available.' };
+      }
+      const resolved = resolveListForTool(args, ctx, stores.lists);
+      if (!resolved.ok) return { error: resolved.error };
+      if (resolved.list.scope === 'global' && !ctx.isGlobalAdmin) {
+        return { error: 'Permission denied: only global admins can delete global lists.' };
+      }
+      if (resolved.list.scope !== 'global' && !ctx.canManageChatData && !ctx.isGlobalAdmin) {
+        return { error: 'Permission denied: only admins can delete lists.' };
+      }
+      stores.lists.deleteList(resolved.list.id);
+      return { ok: true, deletedListId: resolved.list.id, name: resolved.list.name };
     }
 
     case 'web_search': {

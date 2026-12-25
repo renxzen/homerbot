@@ -10,18 +10,20 @@ Self-hosted, Dockerized WhatsApp bot with an integrated **Admin Control Panel** 
 - **Secure Admin Control Panel (`React 19 + Vite + Tailwind v4` served by `Hono`):**
   - Scrypt password hashing, SHA-256 hashed SQLite sessions (`HttpOnly`, `SameSite=Lax`, `Secure` cookie), login rate limiting, and CSRF origin guard.
   - Manage **WhatsApp Pairing**, **Per-Chat Permissions**, **Memories**, **Reminders**, **Moderation Rules & Pending Confirmations**, **Audit Log**, **Activity Feed**, and **Live OpenRouter Settings**.
-- **Strict Per-Chat Controls & Per-Group Admins:** Newly discovered chats default to `disabled` (`ALLOW_ALL_CHATS=false`). Configure per-group `respondMode`, `moderateEnabled`, `moderationMode`, warning message, confirmation timeout, **per-group admin numbers**, `trustWaGroupAdmins`, `systemPromptOverride`, and `useGlobalMemories`.
+- **Strict Per-Chat Controls & Per-Group Admins:** Newly discovered chats default to `disabled` (`ALLOW_ALL_CHATS=false`). Configure per-group `respondMode`, global rules toggle (`moderateEnabled`), `moderationMode`, warning message, confirmation timeout, **per-group admin numbers**, `trustWaGroupAdmins`, `systemPromptOverride`, and `useGlobalMemories`.
 - **Three-Mode Group Moderation:**
+  - Assigning a chat to a rule automatically activates it for that chat (no separate toggle required); manage active rules right from **Chat Settings**, with an optional toggle for applying **global rules** (`isGlobal`).
   - `silent`: deletes matching messages immediately without replying.
   - `notify`: deletes immediately and sends a warning message.
   - `confirm`: quotes the flagged message, tags configured admins, and deletes only when an admin replies `yes`/`sí` (or approves in the Dashboard **Pending Confirmations** tab).
   - Also supports rule-level audit-only `log` mode and manual `!delete` reply command.
-- **Internal Memory System (SQLite + FTS5):** Scoped to `global` or a specific chat, searchable via BM25, manageable from the Dashboard, `!mem` commands, or natural-language LLM tool calls.
+- **Internal Memory System (SQLite + FTS5):** Scoped to `global` or a specific chat, searchable via BM25, manageable from the Dashboard, `!mem` commands, or natural-language LLM tool calls. The bot proactively saves chat-scoped facts shared by interacting members, and **Memory Optimize** consolidates & merges multiple memories about the same person or entity.
+- **Lists (Per-Chat & Global Checklists):** Create and manage shared checklists per chat or globally via the Dashboard (**Lists** page), `!list` commands, or natural-language LLM tools.
 - **Persistent Timezone-Aware Reminders:** Defaults to `America/Lima` (UTC-5). Supports `none`, `daily`, `weekly`, `monthly`, and `yearly` recurrences with month-end/leap-year clamping and overdue catch-up across restarts.
 - **OpenRouter LLM, Vision & Web Search:** Model selection editable live in Settings (with `model_profiles` reasoning efforts & routing hints, live `/models` lookup with Vision/Tools badges, and **Test Model** button). Image recognition works on attached or quoted images. Model-controlled web search uses OpenRouter's `openrouter:web_search` server tool by default (configurable engine & max results), with pluggable support for self-hosted **SearXNG** via `.env`.
 - **Dashboard Chat (`/chat`):** Talk directly to HomerBOT from the admin UI with isolated history, context-scope selector, reminder delivery target picker, image upload/paste, and tool-call / citation badges.
 - **Instant Feedback (`ack_mode`) & `HOMERBOT:` Prefix:** Configurable acknowledgement (`reaction` with `⏳` default, `placeholder_edit`, or `none`) and toggleable outgoing prefix for shared personal WhatsApp numbers.
-- **Access Control & Whitelists:** Global and per-group reply whitelists (`allowed_reply_numbers`) and memory writer whitelists (`memory_writer_numbers`).
+- **Access Control & Whitelists:** Global and per-group reply whitelists (`allowed_reply_numbers`). Any interacting member allowed to talk to the bot can save chat-scoped memories and collaborate on chat lists; global memories/lists and deletions stay restricted.
 - **Strict `.env`-Only Secrets:** `OPENROUTER_API_KEY`, `SEARXNG_BASE_URL`, `SEARXNG_API_KEY`, and dashboard auth env vars are read strictly from `.env` / Dokploy environment variables and cannot be overridden or viewed from the UI.
 
 ## Quick Start (Dokploy)
@@ -105,8 +107,22 @@ Default prefix is `!` (configurable in **Settings**). Send `!help` in any enable
 | ------------------------------------------- | ------------------------------------------------------- |
 | `!mem list` _(alias: `!memory`)_            | List memories visible in this chat                      |
 | `!mem search <query>`                       | Search saved memories (FTS5)                            |
-| `!mem add <text>`                           | Save a chat-scoped memory _(global / per-group admins)_ |
+| `!mem add <text>`                           | Save a chat-scoped memory _(any interacting member)_    |
 | `!mem del <id>` _(aliases: `delete`, `rm`)_ | Delete a memory _(global / per-group admins)_           |
+
+### Lists
+
+| Command                                                     | Description                                               |
+| ----------------------------------------------------------- | --------------------------------------------------------- |
+| `!list` _(aliases: `!lists`, `!list list`)_                 | List checklists visible in this chat                      |
+| `!list show <id\|name>` _(alias: `view`)_                   | Show all items in a list                                  |
+| `!list create <name> [--global]` _(alias: `new`)_           | Create a chat list (`--global` requires global admin)     |
+| `!list add <id\|name>: <item>`                              | Add an item to a list                                     |
+| `!list done <itemId>` _(alias: `check`)_                    | Mark an item as done                                      |
+| `!list undo <itemId>` _(alias: `uncheck`)_                  | Reopen a completed item                                   |
+| `!list rm <itemId>` _(alias: `remove`)_                     | Remove an item from a list                                |
+| `!list clear <id\|name>`                                    | Remove all completed items from a list                    |
+| `!list del <id\|name>` _(alias: `delete`)_                  | Delete an entire list _(global / per-group admins)_       |
 
 ### Reminders
 
@@ -121,6 +137,7 @@ When a chat's respond mode allows it (`mention_only` or `always`), mention or re
 
 - Answer questions and analyze attached or quoted images
 - Save, search, or delete memories (e.g. _"remember that Uncle Tom's birthday is Dec 12"_)
+- Create and manage checklists (e.g. _"add milk and eggs to the groceries list"_)
 - Schedule reminders (e.g. _"remind me on Dec 12th at 9am about Uncle Tom's birthday"_)
 - Manage moderation rules (same permission checks apply)
 

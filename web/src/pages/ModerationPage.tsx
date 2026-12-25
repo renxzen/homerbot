@@ -244,15 +244,20 @@ export function ModerationPage({
                 <tbody className="divide-y divide-slate-100">
                   {rules.map((rule) => {
                     const ruleChatJids = getRuleChatJids(rule);
-                    const isGlobal = ruleChatJids.length === 0;
+                    const isGlobal = rule.isGlobal;
+                    const isUnassigned = !isGlobal && ruleChatJids.length === 0;
                     const scopeLabel = isGlobal
                       ? 'Global'
-                      : ruleChatJids.length === 1
-                        ? chatName(ruleChatJids[0]!)
-                        : `${ruleChatJids.length} chats`;
+                      : isUnassigned
+                        ? 'No chats'
+                        : ruleChatJids.length === 1
+                          ? chatName(ruleChatJids[0]!)
+                          : `${ruleChatJids.length} chats`;
                     const scopeTitle = isGlobal
-                      ? 'Global (all moderated chats)'
-                      : ruleChatJids.map((jid) => chatName(jid)).join(', ');
+                      ? 'Global (all groups with global rules enabled)'
+                      : isUnassigned
+                        ? 'Not assigned to any chat yet'
+                        : ruleChatJids.map((jid) => chatName(jid)).join(', ');
 
                     return (
                       <tr
@@ -308,7 +313,9 @@ export function ModerationPage({
                             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
                               isGlobal
                                 ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                                : 'bg-indigo-50 text-indigo-700 ring-indigo-200'
+                                : isUnassigned
+                                  ? 'bg-amber-50 text-amber-700 ring-amber-200'
+                                  : 'bg-indigo-50 text-indigo-700 ring-indigo-200'
                             }`}
                           >
                             {isGlobal ? (

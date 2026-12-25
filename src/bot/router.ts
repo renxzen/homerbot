@@ -5,6 +5,7 @@ import type { ChatsStore } from '../features/chats.js';
 import type { ActivityStore } from '../features/activity.js';
 import type { MemoryStore } from '../features/memory.js';
 import type { ReminderStore } from '../features/reminders.js';
+import type { ListsStore } from '../features/lists.js';
 import {
   matchesRule,
   parseConfirmationReply,
@@ -23,7 +24,6 @@ import { normalizeJidBase, parseIncomingMessage } from '../wa/parser.js';
 import {
   canManageChatData,
   canModerateChat,
-  canWriteChatMemory,
   isAllowedToReply,
   isExemptFromModeration,
   isGlobalBotAdmin,
@@ -47,6 +47,7 @@ export interface RouterDeps {
   memories: MemoryStore;
   reminders: ReminderStore;
   moderation: ModerationStore;
+  lists?: ListsStore;
   activity: ActivityStore;
   agent: BotAgent;
   openrouter?: OpenRouterClient;
@@ -202,8 +203,8 @@ export class MessageRouter {
       }
     }
 
-    // 2. Run moderation rules on groups with moderate_enabled = true
-    if (parsed.chatType === 'group' && chat.moderateEnabled && (parsed.text || parsed.hasImage)) {
+    // 2. Run moderation rules on groups (chat-assigned rules run automatically; global rules require moderate_enabled)
+    if (parsed.chatType === 'group' && (parsed.text || parsed.hasImage)) {
       const stopped = await this.runModeration(parsed, raw, chat, settings, permCtx, groupLookup);
       if (stopped) return;
     }
@@ -230,10 +231,6 @@ export class MessageRouter {
 
     const isGlobalAdmin = isGlobalBotAdmin(permCtx);
     const hasChatManagePerm = canManageChatData(permCtx);
-    const hasMemoryWritePerm = canWriteChatMemory({
-      ...permCtx,
-      globalMemoryWriterNumbers: settings.memory_writer_numbers,
-    });
     const hasModPerm = await canModerateChat(permCtx, groupLookup);
 
     // 4. Deterministic prefix commands
@@ -244,12 +241,12 @@ export class MessageRouter {
       settings,
       isGlobalAdmin,
       canManageChatData: hasChatManagePerm,
-      canWriteChatMemory: hasMemoryWritePerm,
       canModerateChat: hasModPerm,
       wa,
       memories: this.deps.memories,
       reminders: this.deps.reminders,
       moderation,
+      lists: this.deps.lists,
     });
 
     if (commandReply !== null) {
@@ -282,7 +279,6 @@ export class MessageRouter {
       userText,
       isGlobalAdmin,
       hasChatManagePerm,
-      hasMemoryWritePerm,
       hasModPerm,
     });
   }
@@ -299,7 +295,7 @@ export class MessageRouter {
     const enabledRules = moderation.listRules({
       chatJid: parsed.chatJid,
       enabledOnly: true,
-      includeGlobal: true,
+      includeGlobal: chat.moderateEnabled,
     });
     if (enabledRules.length === 0) return false;
 
@@ -576,7 +572,6 @@ export class MessageRouter {
     userText: string;
     isGlobalAdmin: boolean;
     hasChatManagePerm: boolean;
-    hasMemoryWritePerm: boolean;
     hasModPerm: boolean;
   }): Promise<void> {
     const { wa, activity, logger } = this.deps;
@@ -588,7 +583,6 @@ export class MessageRouter {
       userText,
       isGlobalAdmin,
       hasChatManagePerm,
-      hasMemoryWritePerm,
       hasModPerm,
     } = params;
 
@@ -673,7 +667,6 @@ export class MessageRouter {
           timezone: settings.timezone,
           isGlobalAdmin,
           canManageChatData: hasChatManagePerm,
-          canWriteChatMemory: hasMemoryWritePerm,
           canModerateChat: hasModPerm,
           useGlobalMemories: chat.useGlobalMemories,
         },
